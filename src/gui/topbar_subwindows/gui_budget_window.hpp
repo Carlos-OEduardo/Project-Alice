@@ -401,11 +401,15 @@ public:
 
 	void on_value_change(sys::state& state, int32_t v) noexcept override {
 		announce(state, v);
-		if(state.ui_state.drag_target != slider)
-			commit_changes(state);
 	}
+	// also called after a click on one of the arrows
 	void on_drag_finish(sys::state& state) noexcept override {
-		commit_changes(state);
+		if(stored_value == sent_value)
+			return;
+		sent_value = stored_value;
+		auto new_settings = command::make_empty_budget_settings();
+		budget_setting(new_settings, Line) = int8_t(stored_value);
+		command::change_budget_settings(state, state.local_player_nation, new_settings);
 	}
 
 	void on_update(sys::state& state) noexcept override {
@@ -424,6 +428,7 @@ public:
 		if(state.ui_state.drag_target != slider) {
 			auto present = current_budget_settings(state, n);
 			update_raw_value(state, int32_t(budget_setting(present, Line)));
+			sent_value = stored_value;
 		}
 		announce(state, stored_value);
 	}
@@ -474,16 +479,13 @@ public:
 	}
 
 private:
+	int32_t sent_value = -1;
+
 	// tells the window where the slider is, for the amounts and percentages
 	void announce(sys::state& state, int32_t v) noexcept {
 		if(projection)
 			projection->move_slider(state, state.local_player_nation, Line, v);
 		send(state, parent, budget_slider_signal{ Line, v });
-	}
-	void commit_changes(sys::state& state) noexcept {
-		auto new_settings = command::make_empty_budget_settings();
-		budget_setting(new_settings, Line) = int8_t(stored_value);
-		command::change_budget_settings(state, state.local_player_nation, new_settings);
 	}
 };
 
