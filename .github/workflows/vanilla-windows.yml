@@ -98,8 +98,12 @@ jobs:
       - name: Compiler options
         shell: bash
         run: |
-          sed -i -e 's# /WX # #g' -e 's#/arch:AVX2#/arch:${{ matrix.arch }}#g' CMakeLists.txt
+          files='CMakeLists.txt dependencies/DataContainerGenerator/CMakeLists.txt ParserGenerator/CMakeLists.txt FifInterfaceGenerator/CMakeLists.txt'
+          # The compiler of this machine is older than some of the warning options, and warnings must not stop the build
+          sed -i -e 's# /WX # #g' -e 's# -Wno-unique-object-duplication##g' -e 's# -Wno-nrvo##g' $files
+          sed -i -e 's#/arch:AVX2#/arch:${{ matrix.arch }}#g' CMakeLists.txt
           grep -c -F '/arch:${{ matrix.arch }}' CMakeLists.txt
+          ! grep -n -F '/WX' $files
 
       - name: Configure
         shell: cmd
