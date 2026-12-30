@@ -1,0 +1,143 @@
+name: Vanilla windows
+
+# Builds the game with the classic population and budget windows.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [vanilla-windows]
+
+concurrency:
+  group: vanilla-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Quick check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ninja-build clang-18 libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libicu-dev
+
+      - name: Configure
+        run: >
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
+
+      - name: Generated sources and precompiled header
+        run: |
+          cmake --build build --target GENERATE_CONTAINER GENERATE_CONTAINERIFACE GENERATE_PARSERS
+          ninja -C build CMakeFiles/Alice.dir/cmake_pch.hxx.pch
+
+      - name: Check the sources
+        shell: python3 {0}
+        run: |
+          import json, re, shlex, subprocess, sys
+
+          def annotate(kind, title, lines):
+              block, blocks = '', []
+              for line in lines:
+                  if len(block) + len(line) > 3900:
+                      blocks.append(block)
+                      block = ''
+                  block += line[:3000] + '\n'
+              if block:
+                  blocks.append(block)
+              for number, text in enumerate(blocks[:10]):
+                  print('::%s title=%s %d of %d::%s' % (kind, title, number + 1, len(blocks), text.replace('%', '%25').replace('\n', '%0A')))
+
+          runs = []
+          for entry in json.load(open('build/compile_commands.json')):
+              if '/Alice.dir/' not in entry['command'] or not entry['file'].endswith(('/src/main.cpp', '/src/gui/alice_ui.cpp')):
+                  continue
+              arguments = shlex.split(entry['command'])
+              position = arguments.index('-o')
+              del arguments[position:position + 2]
+              runs.append(subprocess.Popen(arguments + ['-fsyntax-only', '-ferror-limit=0', '-fno-caret-diagnostics'],
+                  cwd=entry['directory'], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True))
+          print('sources:', len(runs))
+          errors, warnings = [], []
+          for run in runs:
+              text = run.communicate()[1]
+              for line in text.splitlines():
+                  line = re.sub(r'^.*?/Project-Alice/Project-Alice/', '', line)
+                  if ' error: ' in line and line not in errors:
+                      errors.append(line)
+                  elif ' warning: ' in line and re.search(r'gui_(budget|population)_window', line) and line not in warnings:
+                      warnings.append(line)
+              if run.returncode and not errors:
+                  errors.append(text[-3000:])
+          print('\n'.join(errors + warnings))
+          annotate('error', 'Errors', errors)
+          annotate('notice', 'Warnings in the new windows', warnings)
+          sys.exit(1 if errors or len(runs) != 2 else 0)
+
+  build:
+    name: Windows ${{ matrix.arch }}
+    runs-on: windows-2022
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [AVX2, AVX512]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compiler options
+        shell: bash
+        run: |
+          sed -i -e 's# /WX # #g' -e 's#/arch:AVX2#/arch:${{ matrix.arch }}#g' CMakeLists.txt
+          grep -c -F '/arch:${{ matrix.arch }}' CMakeLists.txt
+
+      - name: Configure
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake -G Ninja --preset=x64-release-win-clang -B build -DBUILD_TESTING=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 > configure.log 2>&1 || (type configure.log & exit /b 1)
+          type configure.log
+
+      - name: Build
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cmake --build build --target Alice > build.log 2>&1 || (type build.log & exit /b 1)
+
+      - name: Errors
+        if: failure()
+        shell: python
+        run: |
+          import os, re
+          lines = []
+          for name in ('configure.log', 'build.log'):
+              if os.path.exists(name):
+                  text = open(name, encoding='utf-8', errors='replace').read().splitlines()
+                  found = [line for line in text if re.search(r'error( [A-Z]+\d+)?:|CMake Error|FAILED:', line)]
+                  lines += found if found else text[-40:]
+          block, blocks = '', []
+          for line in lines:
+              line = line.replace('D:\\a\\Project-Alice\\Project-Alice\\', '')[:1500]
+              if len(block) + len(line) > 3900:
+                  blocks.append(block)
+                  block = ''
+              block += line + '\n'
+          blocks.append(block)
+          for number, text in enumerate(blocks[:10]):
+              print('::error title=Errors %d of %d::%s' % (number + 1, len(blocks), text.replace('%', '%25').replace('\n', '%0A')))
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Alice-${{ matrix.arch }}
+          path: build/Alice.exe
+          if-no-files-found: error
