@@ -1331,7 +1331,8 @@ public:
 };
 
 class pop_detailed_issue_distribution : public window_element_base {
-	pop_detailed_issue_distribution_listbox* distrib_listbox;
+	pop_detailed_issue_distribution_listbox* distrib_listbox = nullptr;
+	pop_distribution_piechart<dcon::issue_option_id>* distrib_chart = nullptr;
 
 public:
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
@@ -1340,7 +1341,9 @@ public:
 			ptr->set_text(state, text::produce_simple_string(state, "dominant_issues_disttitle"));
 			return ptr;
 		} else if(name == "chart") {
-			return make_element_by_type<pop_distribution_piechart<dcon::issue_option_id, false>>(state, id);
+			auto ptr = make_element_by_type<pop_distribution_piechart<dcon::issue_option_id>>(state, id);
+			distrib_chart = ptr.get();
+			return ptr;
 		} else if(name == "member_names") {
 			auto ptr = make_element_by_type<pop_detailed_issue_distribution_listbox>(state, id);
 			distrib_listbox = ptr.get();
@@ -1369,6 +1372,13 @@ public:
 			for(auto const& e : distrib)
 				distrib_listbox->row_contents.emplace_back(e, pop_demographics::get_demo(state, pop, pop_demographics::to_key(state, e)));
 			distrib_listbox->update(state);
+
+			if(distrib_chart) {
+				distrib_chart->distribution.clear();
+				for(auto const& e : distrib)
+					distrib_chart->distribution.emplace_back(e, pop_demographics::get_demo(state, pop, pop_demographics::to_key(state, e)));
+				distrib_chart->update_chart(state);
+			}
 		}
 	}
 };
@@ -1482,7 +1492,8 @@ public:
 };
 
 class pop_detailed_ideology_distribution : public window_element_base {
-	pop_detailed_ideology_distribution_listbox* distrib_listbox;
+	pop_detailed_ideology_distribution_listbox* distrib_listbox = nullptr;
+	pop_distribution_piechart<dcon::ideology_id>* distrib_chart = nullptr;
 
 public:
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
@@ -1491,7 +1502,9 @@ public:
 			ptr->set_text(state, text::produce_simple_string(state, "ideology_disttitle"));
 			return ptr;
 		} else if(name == "chart") {
-			return make_element_by_type<pop_distribution_piechart<dcon::ideology_id, false>>(state, id);
+			auto ptr = make_element_by_type<pop_distribution_piechart<dcon::ideology_id>>(state, id);
+			distrib_chart = ptr.get();
+			return ptr;
 		} else if(name == "member_names") {
 			auto ptr = make_element_by_type<pop_detailed_ideology_distribution_listbox>(state, id);
 			distrib_listbox = ptr.get();
@@ -1520,6 +1533,13 @@ public:
 			for(auto const& e : distrib)
 				distrib_listbox->row_contents.emplace_back(e, pop_demographics::get_demo(state, pop, pop_demographics::to_key(state, e)));
 			distrib_listbox->update(state);
+
+			if(distrib_chart) {
+				distrib_chart->distribution.clear();
+				for(auto const& e : distrib)
+					distrib_chart->distribution.emplace_back(e, pop_demographics::get_demo(state, pop, pop_demographics::to_key(state, e)));
+				distrib_chart->update_chart(state);
+			}
 		}
 	}
 };
