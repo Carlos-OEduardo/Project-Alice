@@ -18,6 +18,11 @@ struct toggle_unit_grid {
 	bool with_shift;
 };
 
+// asks for the province of the counter that something belongs to, if it belongs to one
+struct unit_counter_province {
+	dcon::province_id id;
+};
+
 template<bool IsNear>
 class port_ex_bg : public button_element_base {
 	bool visible = false;
@@ -302,763 +307,219 @@ public:
 	}
 };
 
-struct top_display_parameters {
-	float top_left_value = 0.0f;
-	float top_right_value = 0.0f;
-	float top_left_org_value = 0.0f;
-	float top_right_org_value = 0.0f;
-	float battle_progress = 0.0f;
-	dcon::nation_id top_left_nation;
-	dcon::nation_id top_right_nation;
-	dcon::rebel_faction_id top_left_rebel;
-	dcon::rebel_faction_id top_right_rebel;
-	int8_t top_left_status = 0;
-	int8_t top_dig_in = -1;
-	int8_t top_right_dig_in = -1;
-	int8_t right_frames = 0;
-	int8_t colors_used = 0;
-	int8_t common_unit_1 = -1;
-	int8_t common_unit_2 = -1;
-	std::array<outline_color, 5> colors;
-	outline_color top_right_color;
-	bool is_army = false;
-	float attacker_casualties = 0.0f;
-	float defender_casualties = 0.0f;
-	bool player_involved_battle = false;
-	bool player_is_attacker = false;
-	dcon::army_id top_army_id;
+// The counters are the ones of the original game: a plate with a flag, the size and the organisation of the units, another one for battles and another
+// one for sieges. Their layout comes from the files of the original game too (interface/mapicons.gui).
+
+enum class unit_group : uint8_t { selected, own, enemy, ally, other }; // the counter shows the first of these that is there
+
+struct plate_units {
+	dcon::nation_id nation;
+	dcon::rebel_faction_id rebels;
+	float largest = -1.0f; // of the units: its flag is shown
+	float strength = 0.0f;
+	float organisation = 0.0f;
+	int32_t count = 0; // of regiments or ships
 };
 
-class prov_map_siege_bar : public progress_bar {
+struct plate_contents {
+	plate_units left; // the only ones when there is no battle
+	plate_units right;
+	unit_group group = unit_group::other;
+	bool at_sea = false;
+	bool exiled = false;
+};
+
+// The parts of a plate that react to the mouse do all the same
+template<class part_type>
+class plate_button : public part_type {
 public:
-	void on_update(sys::state& state) noexcept override {
-		auto prov = retrieve<dcon::province_id>(state, parent);
-		progress = state.world.province_get_siege_progress(prov);
+	void button_action(sys::state& state) noexcept override {
+		send(state, this->parent, toggle_unit_grid{ false });
+	}
+	void button_shift_action(sys::state& state) noexcept override {
+		send(state, this->parent, toggle_unit_grid{ true });
+	}
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		populate_unit_tooltip(state, contents, retrieve<dcon::province_id>(state, this->parent));
 	}
 };
 
-class map_siege : public window_element_base {
+class plate_unit_background : public plate_button<button_element_base> {
 public:
+	void on_update(sys::state& state) noexcept override {
+		auto const contents = retrieve<plate_contents*>(state, parent);
+		frame = contents->at_sea ? 1 : contents->exiled ? 2 : 0;
+	}
+};
+
+class plate_color : public image_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		switch(retrieve<plate_contents*>(state, parent)->group) {
+		case unit_group::enemy:
+			frame = 1;
+			break;
+		case unit_group::other:
+			frame = 2;
+			break;
+		case unit_group::ally:
+			frame = 3;
+			break;
+		default:
+			frame = 0;
+			break;
+		}
+	}
+};
+
+template<bool on_the_right>
+class plate_strength : public simple_text_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto const contents = retrieve<plate_contents*>(state, parent);
+		auto const& units = on_the_right ? contents->right : contents->left;
+		// ships, or thousands of soldiers
+		auto const soldiers = int32_t(std::round(units.strength * state.defines.pop_size_per_regiment / 1000.0f));
+		set_text(state, text::prettify(contents->at_sea ? units.count : std::max(soldiers, 1)));
+	}
+};
+
+template<bool on_the_right>
+class plate_organisation : public vertical_progress_bar {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto const contents = retrieve<plate_contents*>(state, parent);
+		progress = on_the_right ? contents->right.organisation : contents->left.organisation;
+	}
+};
+
+template<bool on_the_right>
+class plate_flag : public plate_button<flag_button> {
+public:
+	dcon::national_identity_id get_current_nation(sys::state& state) noexcept override {
+		auto const contents = retrieve<plate_contents*>(state, parent);
+		if(!contents)
+			return dcon::national_identity_id{};
+		return state.world.nation_get_identity_from_identity_holder(on_the_right ? contents->right.nation : contents->left.nation);
+	}
+	void on_update(sys::state& state) noexcept override {
+		set_current_nation(state, get_current_nation(state));
+		auto const contents = retrieve<plate_contents*>(state, parent);
+		auto const rebels = on_the_right ? contents->right.rebels : contents->left.rebels;
+		if(rebels)
+			flag_texture_handle = ogl::get_rebel_flag_handle(state, rebels);
+	}
+};
+
+// When some of the units of the player are losing soldiers or ships because of where they are
+class plate_attrition : public image_element_base {
+public:
+	bool visible = false;
+
+	void on_update(sys::state& state) noexcept override {
+		visible = false;
+		auto const prov = retrieve<dcon::province_id>(state, parent);
+		if(prov.index() >= state.province_definitions.first_sea_province.index()) {
+			for(auto navy : state.world.province_get_navy_location(prov)) {
+				if(navy.get_navy().get_controller_from_navy_control() == state.local_player_nation && military::will_recieve_attrition(state, navy.get_navy()))
+					visible = true;
+			}
+		} else {
+			for(auto army : state.world.province_get_army_location(prov)) {
+				if(army.get_army().get_controller_from_army_control() == state.local_player_nation && military::will_recieve_attrition(state, army.get_army()))
+					visible = true;
+			}
+		}
+	}
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		if(visible)
+			image_element_base::render(state, x, y);
+	}
+};
+
+class plate_siege_progress : public progress_bar {
+public:
+	void on_update(sys::state& state) noexcept override {
+		progress = state.world.province_get_siege_progress(retrieve<dcon::province_id>(state, parent));
+	}
+};
+
+class map_plate : public window_element_base {
+public:
+	void on_create(sys::state& state) noexcept override {
+		window_element_base::on_create(state);
+		base_data.flags &= ~uint8_t(element_data::orientation_mask); // the counter says where it goes
+		set_visible(state, false);
+	}
+
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
-		if(name == "progress") {
-			return make_element_by_type<prov_map_siege_bar>(state, id);
+		if(name == "unit_panel_bg") {
+			return make_element_by_type<plate_unit_background>(state, id);
+		} else if(name == "combat_panel_bg") {
+			return make_element_by_type<plate_button<button_element_base>>(state, id);
+		} else if(name == "unit_panel_color") {
+			return make_element_by_type<plate_color>(state, id);
+		} else if(name == "unit_strength" || name == "unit_strengthl") {
+			return make_element_by_type<plate_strength<false>>(state, id);
+		} else if(name == "unit_strengthr") {
+			return make_element_by_type<plate_strength<true>>(state, id);
+		} else if(name == "unit_panel_org_bar" || name == "unit_panel_org_barl") {
+			return make_element_by_type<plate_organisation<false>>(state, id);
+		} else if(name == "unit_panel_org_barr") {
+			return make_element_by_type<plate_organisation<true>>(state, id);
+		} else if(name == "unit_panel_country_flag" || name == "combat_country_flagl") {
+			return make_element_by_type<plate_flag<false>>(state, id);
+		} else if(name == "combat_country_flagr") {
+			return make_element_by_type<plate_flag<true>>(state, id);
+		} else if(name == "unit_panel_attr") {
+			return make_element_by_type<plate_attrition>(state, id);
+		} else if(name == "siege_progress_bar") {
+			return make_element_by_type<plate_siege_progress>(state, id);
 		} else {
 			return nullptr;
 		}
 	}
-
-	mouse_probe impl_probe_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
-		if(state.map_state.get_zoom() >= big_counter_cutoff)
-			return window_element_base::impl_probe_mouse(state, x, y, type);
-		else
-			return window_element_base::impl_probe_mouse(state, x, y + 23, type);
-	}
-	void impl_render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(state.map_state.get_zoom() >= big_counter_cutoff)
-			window_element_base::impl_render(state, x, y);
-		else
-			window_element_base::impl_render(state, x, y - 23);
-	}
 };
 
-class prov_map_battle_bar : public progress_bar {
+// Opens the window of the battle, or selects the units with shift
+class battle_plate : public map_plate {
 public:
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		progress = params->battle_progress;
-	}
-	message_result test_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
-		return opaque_element_base::test_mouse(state, x, y, type);
-	}
-	message_result on_lbutton_down(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mods) noexcept override {
-		sound::play_interface_sound(state, sound::get_click_sound(state), state.user_settings.interface_volume * state.user_settings.master_volume);
+	message_result get(sys::state& state, Cyto::Any& payload) noexcept override {
+		if(!payload.holds_type<toggle_unit_grid>() || any_cast<toggle_unit_grid>(payload).with_shift)
+			return message_result::unseen;
 
-		auto prov = retrieve<dcon::province_id>(state, parent);
-		if(state.world.province_get_land_battle_location(prov).begin() != state.world.province_get_land_battle_location(prov).end()) {
-			auto b = *state.world.province_get_land_battle_location(prov).begin();
-
-			auto w = b.get_battle().get_war_from_land_battle_in_war();
+		auto const prov = retrieve<dcon::province_id>(state, parent);
+		for(auto b : state.world.province_get_land_battle_location(prov)) {
 			land_combat_window* win = static_cast<land_combat_window*>(state.ui_state.army_combat_window);
 			win->battle = b.get_battle();
-			if(state.ui_state.army_combat_window->is_visible()) {
-				state.ui_state.army_combat_window->impl_on_update(state);
-			} else {
-				state.ui_state.army_combat_window->set_visible(state, true);
-				if(state.ui_state.province_window) {
-					state.ui_state.province_window->set_visible(state, false);
-					state.set_selected_province(dcon::province_id{});
-				}
-				if(state.ui_state.naval_combat_window) {
-					state.ui_state.naval_combat_window->set_visible(state, false);
-				}
-			}
+			show(state, win, state.ui_state.naval_combat_window);
 			return message_result::consumed;
 		}
-		
-		if(state.world.province_get_naval_battle_location(prov).begin() != state.world.province_get_naval_battle_location(prov).end()) {
-			auto b = *state.world.province_get_naval_battle_location(prov).begin();
-			auto w = b.get_battle().get_war_from_naval_battle_in_war();
-
+		for(auto b : state.world.province_get_naval_battle_location(prov)) {
 			naval_combat_window* win = static_cast<naval_combat_window*>(state.ui_state.naval_combat_window);
 			win->battle = b.get_battle();
-			if(state.ui_state.naval_combat_window->is_visible()) {
-				state.ui_state.naval_combat_window->impl_on_update(state);
-			} else {
-				state.ui_state.naval_combat_window->set_visible(state, true);
-				if(state.ui_state.province_window) {
-					state.ui_state.province_window->set_visible(state, false);
-					state.set_selected_province(dcon::province_id{});
-				}
-				if(state.ui_state.army_combat_window) {
-					state.ui_state.army_combat_window->set_visible(state, false);
-				}
-			}
+			show(state, win, state.ui_state.army_combat_window);
 			return message_result::consumed;
 		}
 		return message_result::consumed;
 	}
-};
 
-class prov_map_br_overlay : public image_element_base {
-public:
-	void on_create(sys::state& state) noexcept override {
-		image_element_base::on_create(state);
-		frame = 1;
-	}
- };
-
-class tl_attacker_casualties : public color_text_element {
-public:
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		color = text::text_color::red;
-
-		auto cas = params->attacker_casualties * state.defines.pop_size_per_regiment;
-		cas = floor(cas);
-
-		if(cas < 5) {
-			set_text(state, "");
-		} else {
-			set_text(state, '-' + std::to_string(int32_t(cas)));
+private:
+	static void show(sys::state& state, element_base* battle_window, element_base* other_window) {
+		if(battle_window->is_visible()) {
+			battle_window->impl_on_update(state);
+			return;
 		}
-		
-	}
- 	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		auto player_involved_battle = params->player_involved_battle;
-		auto player_is_attacker = params->player_is_attacker;
-
-		if(state.map_state.get_zoom() >= big_counter_cutoff) {
-			if(player_involved_battle && player_is_attacker) {
-				color_text_element::render(state, x - 14, y - 80);
-			} else if (player_involved_battle && !player_is_attacker) {
-				color_text_element::render(state, x + 55, y - 80);
-			}
-		} else {
-			if(player_involved_battle && player_is_attacker) {
-				color_text_element::render(state, x - 14, y - 38);
-			} else if(player_involved_battle && !player_is_attacker) {
-				color_text_element::render(state, x + 55, y - 38);
-			}
+		battle_window->set_visible(state, true);
+		if(state.ui_state.province_window) {
+			state.ui_state.province_window->set_visible(state, false);
+			state.set_selected_province(dcon::province_id{});
 		}
-		
-	}
-};
-
-class tl_defender_casualties : public color_text_element {
-public:
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		color = text::text_color::red;
-
-		auto cas = params->defender_casualties * state.defines.pop_size_per_regiment;
-		cas = floor(cas);
-
-		if (cas < 5) {
-			set_text(state, "");
-		} else {
-			set_text(state, '-' + std::to_string(int32_t(cas)));
-		}
-
-	}
-	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		auto player_involved_battle = params->player_involved_battle;
-		auto player_is_attacker = params->player_is_attacker;
-
-		if(state.map_state.get_zoom() >= big_counter_cutoff) {
-			if (player_involved_battle && player_is_attacker)
-				color_text_element::render(state, x + 55, y - 80);
-			else if (player_involved_battle && !player_is_attacker)
-				color_text_element::render(state, x - 14, y - 80);
-		} else {
-			if (player_involved_battle && player_is_attacker)
-				color_text_element::render(state, x + 55, y - 38);
-			else if (player_involved_battle && !player_is_attacker)
-				color_text_element::render(state, x - 14, y - 38);
-		}
-	}
-};
-
-class map_battle : public window_element_base {
-public:
-	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
-		if(name == "progress") {
-			return make_element_by_type<prov_map_battle_bar>(state, id);
-		} else if(name == "overlay_right") {
-			return make_element_by_type<prov_map_br_overlay>(state, id);
-		} else if(name == "defender_casualties") {
-			return make_element_by_type <tl_defender_casualties>(state, id);
-		} else if(name == "attacker_casualties") {
-			return make_element_by_type <tl_attacker_casualties>(state, id);
-		} else {
-			return nullptr;
-		}
-	}
-
-	mouse_probe impl_probe_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
-		if(state.map_state.get_zoom() >= big_counter_cutoff)
-			return window_element_base::impl_probe_mouse(state, x, y, type);
-		else
-			return window_element_base::impl_probe_mouse(state, x, y + 23, type);
-	}
-	void impl_render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(state.map_state.get_zoom() >= big_counter_cutoff)
-			window_element_base::impl_render(state, x, y);
-		else
-			window_element_base::impl_render(state, x, y - 22);
-	}
-};
-
-class tr_frame_bg : public button_element_base {
-public:
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		frame = int32_t(params->top_right_color);
-	}
-};
-
-class tr_edge : public image_element_base {
-public:
-	int32_t number = 0;
-	bool visible = false;
-
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		visible = params->right_frames > number;
-	}
-
-	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(visible)
-			image_element_base::render(state, x, y);
-	}
-};
-
-class tr_org_bar : public progress_bar {
-public:
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		progress = params->top_right_org_value;
-	}
-};
-
-class tr_status : public image_element_base {
-public:
-	void on_create(sys::state& state) noexcept override {
-		image_element_base::on_create(state);
-		frame = 6;
-	}
-};
-
-class tr_dig_in : public image_element_base {
-public:
-	bool visible = false;
-
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		if(params->top_right_dig_in >= 0) {
-			frame = params->top_right_dig_in;
-			visible = true;
-		} else {
-			visible = false;
-		}
-	}
-
-	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(visible)
-			image_element_base::render(state, x, y);
-	}
-};
-
-class tr_strength : public simple_text_element_base {
-public:
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		auto strength = params->top_right_value;
-		if(params->is_army) {
-			strength *= state.defines.pop_size_per_regiment;
-			strength = floor(strength);
-		}
-		set_text(state, text::prettify(int32_t(strength)));
-	}
-};
-
-class tr_controller_flag : public flag_button2 {
-public:
-	message_result get(sys::state& state, Cyto::Any& payload) noexcept override {
-		if(payload.holds_type<dcon::nation_id>()) {
-			top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-			if(params)
-				payload.emplace<dcon::nation_id>(params->top_right_nation);
-			else 
-				payload.emplace<dcon::nation_id>(dcon::nation_id{});
-			return message_result::consumed;
-		} else if(payload.holds_type<dcon::rebel_faction_id>()) {
-			top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-			if(params)
-				payload.emplace<dcon::rebel_faction_id>(params->top_right_rebel);
-			else
-				payload.emplace<dcon::rebel_faction_id>(dcon::rebel_faction_id{});
-			return message_result::consumed;
-		}
-		return message_result::unseen;
-	}
-};
-
-class top_right_unit_icon : public window_element_base {
-public:
-	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
-		if(name == "controller_flag") {
-			return make_element_by_type<tr_controller_flag>(state, id);
-		} else if(name == "strength") {
-			return make_element_by_type<tr_strength>(state, id);
-		} else if(name == "dig_in") {
-			return make_element_by_type<tr_dig_in>(state, id);
-		} else if(name == "status") {
-			return make_element_by_type<tr_status>(state, id);
-		} else if(name == "org_bar") {
-			return make_element_by_type<tr_org_bar>(state, id);
-		} else if(name == "edge1") {
-			auto ptr = make_element_by_type<tr_edge>(state, id);
-			ptr->number = 1;
-			return ptr;
-		} else if(name == "edge2") {
-			auto ptr = make_element_by_type<tr_edge>(state, id);
-			ptr->number = 2;
-			return ptr;
-		} else if(name == "edge3") {
-			auto ptr = make_element_by_type<tr_edge>(state, id);
-			ptr->number = 3;
-			return ptr;
-		} else if(name == "edge4") {
-			auto ptr = make_element_by_type<tr_edge>(state, id);
-			ptr->number = 4;
-			return ptr;
-		} else if(name == "frame_bg") {
-			return make_element_by_type<tr_frame_bg>(state, id);
-		} else {
-			return nullptr;
-		}
-	}
-
-	mouse_probe impl_probe_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
-		if(state.map_state.get_zoom() >= big_counter_cutoff)
-			return window_element_base::impl_probe_mouse(state, x, y, type);
-		else
-			return mouse_probe{ nullptr, ui::xy_pair{0,0} };
-	}
-	void impl_render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(state.map_state.get_zoom() >= big_counter_cutoff)
-			window_element_base::impl_render(state, x, y);
-	}
-};
-
-class small_top_right_unit_icon : public window_element_base {
-public:
-	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
-		if(name == "controller_flag") {
-			return make_element_by_type<tr_controller_flag>(state, id);
-		} else if(name == "strength") {
-			return make_element_by_type<tr_strength>(state, id);
-		} else if(name == "frame_bg") {
-			return make_element_by_type<tr_frame_bg>(state, id);
-		} else {
-			return nullptr;
-		}
-	}
-
-	mouse_probe impl_probe_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
-		if(state.map_state.get_zoom() < big_counter_cutoff)
-			return window_element_base::impl_probe_mouse(state, x, y, type);
-		else
-			return mouse_probe{ nullptr, ui::xy_pair{0,0}};
-	}
-	void impl_render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(state.map_state.get_zoom() < big_counter_cutoff)
-			window_element_base::impl_render(state, x, y);
-	}
-};
-
-class tl_edge : public image_element_base {
-public:
-	int32_t number = 0;
-	bool visible = false;
-
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		if(number >= params->colors_used) {
-			visible = false;
-		} else {
-			frame = int32_t(params->colors[number]);
-			visible = true;
-		}
-	}
-
-	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(visible)
-			image_element_base::render(state, x, y);
-	}
-};
-
-class tl_frame_bg : public button_element_base {
-public:
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		frame = int32_t(params->colors[0]);
-	}
-	void button_action(sys::state& state) noexcept override {
-		send(state, parent, toggle_unit_grid{ false });
-	}
-	void button_shift_action(sys::state& state) noexcept override {
-		send(state, parent, toggle_unit_grid{ true });
-	}
-	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
-	}
-	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
-		populate_unit_tooltip(state, contents, retrieve<dcon::province_id>(state, parent));
-	}
-};
-
-// GUI component for map_general element of top_unit_icon, use together with alice_render_on_map_generals define
-class tl_map_general_icon : public button_element_base {
-public:
-	bool visible = true;
-
-	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(visible)
-			button_element_base::render(state, x, y);
-	}
-
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		// frame = int32_t(params->colors[0]);
-		auto army = params->top_army_id;
-		if(army) {
-			if(!state.world.army_get_general_from_army_leadership(army)) {
-				visible = false;
-				return;
-			}
-			auto loc = state.world.army_get_location_from_army_location(army);
-			auto map_pos = state.world.province_get_mid_point(loc);
-
-			if(state.world.army_get_arrival_time(army) && state.world.army_get_path(army).size() > 0) {
-				auto dest = state.world.army_get_path(army)[0];
-
-				if(dest == loc) {
-					return;
-				}
-				auto dest_pos = state.world.province_get_mid_point(dest);
-
-				float dx = dest_pos.x - map_pos.x;
-				float dy = dest_pos.y - map_pos.y;
-				float angle = std::atan2(dy, dx) * (180.0f / std::numbers::pi_v<float>);
-				// 8 directional segments starting from right and up
-				frame = static_cast<int>(std::fmod(angle + 360.0f + 22.5f, 360.0f) / 45.0f);
-			}
-		}
-	}
-	void button_action(sys::state& state) noexcept override {
-		send(state, parent, toggle_unit_grid{ false });
-	}
-	void button_shift_action(sys::state& state) noexcept override {
-		send(state, parent, toggle_unit_grid{ true });
-	}
-	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
-	}
-	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
-		populate_unit_tooltip(state, contents, retrieve<dcon::province_id>(state, parent));
-	}
-};
-
-class tl_org_bar : public progress_bar {
-public:
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		progress = params->top_left_org_value;
-	}
-};
-
-class tl_status : public image_element_base {
-public:
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-
-		if(params->top_left_status >= 0) {
-			frame = params->top_left_status;
-		} else {
-			frame = 0;
-		}
-	}
-};
-
-class tl_strength : public simple_text_element_base {
-public:
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		auto strength = params->top_left_value;
-		if(params->is_army) {
-			strength *= state.defines.pop_size_per_regiment;
-			strength = floor(strength);
-		}
-		set_text(state, text::prettify(int32_t(strength)));
-
-	}
-};
-
-class tl_dig_in : public image_element_base {
-public:
-	bool visible = false;
-
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		if(params->top_dig_in >= 0) {
-			frame = params->top_dig_in;
-			visible = true;
-		} else {
-			visible = false;
-		}
-	}
-
-	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(visible)
-			image_element_base::render(state, x, y);
-	}
-};
-
-class tl_unit_1 : public image_element_base {
-public:
-	bool visible = true;
-
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		// If the army has a general - don't display unit previews
-		if(params->common_unit_1 >= 0 && (state.defines.alice_render_on_map_generals == 0.f || !state.world.army_get_general_from_army_leadership(params->top_army_id))) {
-			frame = params->common_unit_1;
-			visible = true;
-		} else {
-			visible = false;
-		}
-	}
-	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(visible)
-			image_element_base::render(state, x, y);
-	}
-};
-
-class tl_unit_2 : public image_element_base {
-public:
-	bool visible = true;
-
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		if(params->common_unit_2 >= 0 && (state.defines.alice_render_on_map_generals == 0.f || !state.world.army_get_general_from_army_leadership(params->top_army_id))) {
-			frame = params->common_unit_2;
-			visible = true;
-		} else {
-			visible = false;
-		}
-	}
-	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(visible)
-			image_element_base::render(state, x, y);
-	}
-};
-
-
-
-class tl_controller_flag : public flag_button2 {
-public:
-	bool visible = true;
-
-	message_result get(sys::state& state, Cyto::Any& payload) noexcept override {
-		if(payload.holds_type<dcon::nation_id>()) {
-			top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-			if(params)
-				payload.emplace<dcon::nation_id>(params->top_left_nation);
-			else
-				payload.emplace<dcon::nation_id>(dcon::nation_id{});
-			return message_result::consumed;
-		} else if(payload.holds_type<dcon::rebel_faction_id>()) {
-			top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-			if(params)
-				payload.emplace<dcon::rebel_faction_id>(params->top_left_rebel);
-			else
-				payload.emplace<dcon::rebel_faction_id>(dcon::rebel_faction_id{});
-			return message_result::consumed;
-		}
-		return message_result::unseen;
-	}
-
-	void on_update(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-
-		visible =  params->top_left_nation != state.local_player_nation;
-		if(visible)
-			flag_button2::on_update(state);
-	}
-	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(visible)
-			flag_button2::render(state, x, y);
-	}
-	mouse_probe impl_probe_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
-		if(visible)
-			return flag_button2::impl_probe_mouse(state, x, y, type);
-		else
-			return mouse_probe{ nullptr, ui::xy_pair{} };
-	}
-};
-
-class tl_sm_controller_flag : public flag_button {
-public:
-	dcon::national_identity_id get_current_nation(sys::state& state) noexcept override {
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		if(params)
-			return state.world.nation_get_identity_from_identity_holder(params->top_left_nation);
-		return dcon::national_identity_id{};
-	}
-
-	void on_update(sys::state& state) noexcept override {
-		set_current_nation(state, get_current_nation(state));
-		top_display_parameters* params = retrieve<top_display_parameters*>(state, parent);
-		if(params) {
-			dcon::rebel_faction_id faction = params->top_left_rebel;
-			if(faction)
-				flag_texture_handle = ogl::get_rebel_flag_handle(state, faction);
-		}
-	}
-};
-
-// A component for a singular standing army
-class top_unit_icon : public window_element_base {
-	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
-		if(name == "controller_flag") {
-			return make_element_by_type<tl_controller_flag>(state, id);
-		} else if(name == "strength") {
-			return make_element_by_type<tl_strength>(state, id);
-		} else if(name == "unit_1") {
-			return make_element_by_type<tl_unit_1>(state, id);
-		} else if(name == "unit_2") {
-			return make_element_by_type<tl_unit_2>(state, id);
-		} else if(name == "dig_in") {
-			return make_element_by_type<tl_dig_in>(state, id);
-		} else if(name == "status") {
-			return make_element_by_type<tl_status>(state, id);
-		} else if(name == "org_bar") {
-			return make_element_by_type<tl_org_bar>(state, id);
-		} else if(name == "edge1") {
-			auto ptr = make_element_by_type<tl_edge>(state, id);
-			ptr->number = 1;
-			return ptr;
-		} else if(name == "edge2") {
-			auto ptr = make_element_by_type<tl_edge>(state, id);
-			ptr->number = 2;
-			return ptr;
-		} else if(name == "edge3") {
-			auto ptr = make_element_by_type<tl_edge>(state, id);
-			ptr->number = 3;
-			return ptr;
-		} else if(name == "edge4") {
-			auto ptr = make_element_by_type<tl_edge>(state, id);
-			ptr->number = 4;
-			return ptr;
-		} else if(name == "frame_bg") {
-			return make_element_by_type<tl_frame_bg>(state, id);
-		} else if(name == "map_general") {
-			return make_element_by_type<tl_map_general_icon>(state, id);
-		} else {
-			return nullptr;
-		}
-	}
-
-	mouse_probe impl_probe_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
-		if(state.map_state.get_zoom() >= big_counter_cutoff)
-			return window_element_base::impl_probe_mouse(state, x, y, type);
-		else
-			return mouse_probe{ nullptr, ui::xy_pair{0,0} };
-	}
-	void impl_render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(state.map_state.get_zoom() >= big_counter_cutoff)
-			window_element_base::impl_render(state, x, y);
-	}
-};
-
-class small_counter_attrition_icon : public image_element_base {
-public:
-	bool visible = false;
-	void on_update(sys::state& state) noexcept override {
-		auto prov = retrieve<dcon::province_id>(state, parent);
-		if(prov.index() >= state.province_definitions.first_sea_province.index()) {
-			for(auto navy : state.world.province_get_navy_location(prov)) {
-				if(navy.get_navy().get_controller_from_navy_control() == state.local_player_nation && military::will_recieve_attrition(state, navy.get_navy())) {
-					visible = true;
-					return;
-				}
-			}
-		}
-		else {
-			for(auto army : state.world.province_get_army_location(prov)) {
-				if(army.get_army().get_controller_from_army_control() == state.local_player_nation && military::will_recieve_attrition(state, army.get_army())) {
-					visible = true;
-					return;
-				}
-			}
-		}
-		visible = false;
-	}
-	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(visible)
-			image_element_base::render(state, x, y);
-	}
-
-};
-
-class small_top_unit_icon : public window_element_base {
-	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
-		if(name == "controller_flag") {
-			return make_element_by_type<tl_sm_controller_flag>(state, id);
-		} else if(name == "strength") {
-			return make_element_by_type<tl_strength>(state, id);
-		} else if(name == "frame_bg") {
-			return make_element_by_type<tl_frame_bg>(state, id);
-		} else if(name == "small_attrition_icon") {
-			return make_element_by_type< small_counter_attrition_icon>(state, id);
-		}
-		else {
-			return nullptr;
-		}
-	}
-
-	mouse_probe impl_probe_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
-		if(state.map_state.get_zoom() < big_counter_cutoff)
-			return window_element_base::impl_probe_mouse(state, x, y, type);
-		else
-			return mouse_probe{ nullptr, ui::xy_pair{0,0} };
-	}
-	void impl_render(sys::state& state, int32_t x, int32_t y) noexcept override {
-		if(state.map_state.get_zoom() < big_counter_cutoff)
-			window_element_base::impl_render(state, x, y);
+		if(other_window)
+			other_window->set_visible(state, false);
 	}
 };
 
@@ -1197,43 +658,22 @@ public:
 	bool populated = false;
 
 	dcon::province_id prov;
-	element_base* top_icon = nullptr; // Displayed exclusively in land and naval battles
-	element_base* top_right_icon = nullptr;
-	element_base* small_top_icon = nullptr; // Displayed exclusively in land and naval battles
-	element_base* small_top_right_icon = nullptr;
-	element_base* siege = nullptr;
+	element_base* units = nullptr;
 	element_base* battle = nullptr;
+	element_base* siege = nullptr;
 
-	top_display_parameters display;
+	plate_contents contents;
 
-	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
-		if(name == "top_unit_icon") {
-			auto ptr = make_element_by_type<top_unit_icon>(state, id);
-			top_icon = ptr.get();
-			return ptr;
-		} else if(name == "top_right_unit_icon") {
-			auto ptr = make_element_by_type<top_right_unit_icon>(state, id);
-			top_right_icon = ptr.get();
-			return ptr;
-		} else if(name == "small_top_unit_icon") {
-			auto ptr = make_element_by_type<small_top_unit_icon>(state, id);
-			small_top_icon = ptr.get();
-			return ptr;
-		} else if(name == "small_top_right_unit_icon") {
-			auto ptr = make_element_by_type<small_top_right_unit_icon>(state, id);
-			small_top_right_icon = ptr.get();
-			return ptr;
-		} else if(name == "siege") {
-			auto ptr = make_element_by_type<map_siege>(state, id);
-			siege = ptr.get();
-			return ptr;
-		} else if(name == "battle") {
-			auto ptr = make_element_by_type<map_battle>(state, id);
-			battle = ptr.get();
-			return ptr;
-		} else {
-			return nullptr;
-		}
+	void on_create(sys::state& state) noexcept override {
+		auto const add = [&](std::unique_ptr<element_base> plate) {
+			auto const result = plate.get();
+			if(plate)
+				add_child_to_front(std::move(plate));
+			return result;
+		};
+		siege = add(make_element_by_type<map_plate>(state, "siege_mapicon"));
+		units = add(make_element_by_type<map_plate>(state, "unit_mapicon"));
+		battle = add(make_element_by_type<battle_plate>(state, "combat_mapicon"));
 	}
 
 	void impl_on_update(sys::state& state) noexcept override {
@@ -1247,641 +687,28 @@ public:
 			}
 		}
 	}
-	template<class T, bool Is_Top_Left>
-	void set_found_flags(T ar) {
-		if constexpr(Is_Top_Left) {
-
-		}
-	}
 
 	void on_update(sys::state& state) noexcept override {
+		contents = plate_contents{};
+		contents.at_sea = prov.index() >= state.province_definitions.first_sea_province.index();
 
-		if(prov.index() < state.province_definitions.first_sea_province.index()) {
-			populated = false;
-			for(auto a : state.world.province_get_army_location(prov)) {
-				if(!(a.get_army().get_navy_from_army_transport())) {
+		bool const in_battle = find_battle(state);
+		if(!in_battle)
+			find_units(state);
 
-					populated = true;
-				}
-			}
-			if(!populated) {
-				return;
-			}
-		} else {
-			populated = true;
-			auto navies = state.world.province_get_navy_location(prov);
-			if(navies.begin() == navies.end()) {
-				populated = false;
-				return;
-			}
-			if(!populated) {
-				return;
-			}
+		populated = contents.left.count > 0 || contents.right.count > 0;
+		if(!populated)
+			return;
+		for(auto side : { &contents.left, &contents.right }) {
+			if(side->count > 0)
+				side->organisation /= float(side->count);
 		}
 
-
-		bool player_involved_battle = false;
-		dcon::land_battle_id lbattle;
-		dcon::naval_battle_id nbattle;
-		if(state.world.province_get_land_battle_location(prov).begin() != state.world.province_get_land_battle_location(prov).end()) {
-			auto b = *state.world.province_get_land_battle_location(prov).begin();
-			auto w = b.get_battle().get_war_from_land_battle_in_war();
-			if(!w) { //rebels
-				player_involved_battle = true;
-				lbattle = b.get_battle();
-				display.player_involved_battle = true;
-			} else if(military::get_role(state, w, state.local_player_nation) != military::war_role::none) { //in a war
-				player_involved_battle = true;
-				display.player_involved_battle = true;
-				lbattle = b.get_battle();
-			} else { // player is not involved
-				player_involved_battle = false;
-				display.player_involved_battle = false;
-				lbattle = b.get_battle();
-			}
-		}
-
-
-		// if a land battle was not found, try to find a naval battle
-		if(!lbattle) {
-			if(state.world.province_get_naval_battle_location(prov).begin() != state.world.province_get_naval_battle_location(prov).end()) {
-				auto b = *state.world.province_get_naval_battle_location(prov).begin();
-				auto w = b.get_battle().get_war_from_naval_battle_in_war();
-				if(military::get_role(state, w, state.local_player_nation) != military::war_role::none) { // in a war
-					player_involved_battle = true;
-					nbattle = b.get_battle();
-				} else { // player not involved
-					player_involved_battle = false;
-					nbattle = b.get_battle();
-				}
-
-			}
-
-		}
-
-		static std::vector<int32_t> by_icon_count;
-		for(auto& i : by_icon_count)
-			i = 0;
-
-
-		display.top_left_status = -1;
-		display.top_dig_in = -1;
-		display.top_right_dig_in = -1;
-		display.right_frames = 0;
-		display.common_unit_1 = -1;
-		display.common_unit_2 = -1;
-		display.top_left_value = 0.0f;
-		display.top_right_value = 0.0f;
-		display.top_left_org_value = 0.0f;
-		display.top_right_org_value = 0.0f;
-		display.top_right_org_value = 0.0f;
-		display.is_army = false;
-
-		display.attacker_casualties = 0.0f;
-		display.defender_casualties = 0.0f;
-		display.player_is_attacker = false;
-
-		bool top_right_found_enemy = false;
-		bool top_right_found_ally = false;
-		bool top_right_found_other = false;
-
-		bool found_selected = false;
-		bool all_selected = true;
-		bool found_ally = false;
-		bool found_enemy = false;
-		bool found_other = false;
-
-		auto set_flags = [&]<class T, bool Is_Top_Right>(T n) mutable {
-
-			if constexpr(std::is_same<T, dcon::navy_fat_id>()) {
-				if constexpr(Is_Top_Right) {
-					auto controller = military::get_effective_unit_commander(state, n);
-					if(!controller || military::are_at_war(state, controller, state.local_player_nation))
-						top_right_found_enemy = true;
-					else if(military::are_allied_in_war(state, controller, state.local_player_nation))
-						top_right_found_ally = true;
-					else
-						top_right_found_other = true;
-				} else {
-					auto controller = military::get_effective_unit_commander(state, n);
-
-					if(state.is_selected(n) && controller == state.local_player_nation)
-						found_selected = true;
-					else if(controller == state.local_player_nation)
-						all_selected = false;
-					else if(!controller || military::are_at_war(state, controller, state.local_player_nation))
-						found_enemy = true;
-					else if(military::are_allied_in_war(state, controller, state.local_player_nation))
-						found_ally = true;
-					else
-						found_other = true;
-				}
-			} else {
-				if constexpr(Is_Top_Right) {
-					auto controller = military::get_effective_unit_commander(state, n);
-					if(!controller || military::are_at_war(state, controller, state.local_player_nation))
-						top_right_found_enemy = true;
-					else if(military::are_allied_in_war(state, controller, state.local_player_nation))
-						top_right_found_ally = true;
-					else
-						top_right_found_other = true;
-				} else {
-					auto controller = military::get_effective_unit_commander(state, n);
-
-					if(state.is_selected(n) && controller == state.local_player_nation)
-						found_selected = true;
-					else if(controller == state.local_player_nation)
-						all_selected = false;
-					else if(!controller || military::are_at_war(state, controller, state.local_player_nation))
-						found_enemy = true;
-					else if(military::are_allied_in_war(state, controller, state.local_player_nation))
-						found_ally = true;
-					else
-						found_other = true;
-				};
-			}
-		};
-
-		if(lbattle) {
-			display.is_army = true;
-			float max_str = 0.0f;
-			float max_opp_str = 0.0f;
-			int32_t total_count = 0;
-			int32_t total_opp_count = 0;
-
-			auto w = state.world.land_battle_get_war_from_land_battle_in_war(lbattle);
-			bool player_is_attacker = w ? military::is_attacker(state, w, state.local_player_nation) : false;
-
-			bool land_battle_attacker_is_player = false;
-			if(player_is_attacker && state.world.land_battle_get_war_attacker_is_attacker(lbattle))
-				land_battle_attacker_is_player = true;
-			else if(!player_is_attacker && !state.world.land_battle_get_war_attacker_is_attacker(lbattle))
-				land_battle_attacker_is_player = true;
-
-			display.player_is_attacker = land_battle_attacker_is_player;
-
-			display.top_left_status = 6;
-
-			display.attacker_casualties = state.world.land_battle_get_attacker_casualties(lbattle);
-			display.defender_casualties = state.world.land_battle_get_defender_casualties(lbattle);
-
-			for(auto ar : state.world.land_battle_get_army_battle_participation(lbattle)) {
-				auto controller = ar.get_army().get_controller_from_army_control();
-				// either armies opposed to the player while the player is involved, or armies which are part of the attacking side of the war while the player is not involved
-				if((!controller || (player_involved_battle && military::is_attacker(state, w, controller) != player_is_attacker)) || (!player_involved_battle && military::is_attacker(state, w, controller))) {
-					++display.right_frames;
-					set_flags.template operator() < dcon::army_fat_id, true > (ar.get_army());
-
-					float str = 0.0f;
-					for(auto m : state.world.army_get_army_membership(ar.get_army())) {
-						++total_opp_count;
-
-						str += m.get_regiment().get_strength();
-						display.top_right_value += m.get_regiment().get_strength();
-						display.top_right_org_value += m.get_regiment().get_org();
-					}
-
-					auto dig_in = ar.get_army().get_dig_in();
-					if(display.top_right_dig_in == -1) {
-						display.top_right_dig_in = int8_t(dig_in);
-					} else {
-						display.top_right_dig_in = std::min(display.top_right_dig_in, int8_t(dig_in));
-					}
-
-					if(str > max_opp_str) {
-						max_opp_str = str;
-						display.top_right_nation = controller;
-						display.top_right_rebel = ar.get_army().get_controller_from_army_rebel_control();
-					}
-				} else { // same side
-					float str = 0.0f;
-					for(auto m : state.world.army_get_army_membership(ar.get_army())) {
-						auto icon = state.military_definitions.unit_base_definitions[m.get_regiment().get_type()].icon - 1;
-						set_flags.template operator() < dcon::army_fat_id, false > (ar.get_army());
-						if(uint32_t(icon) >= by_icon_count.size()) {
-							by_icon_count.resize(icon + 1, 0);
-						}
-						++(by_icon_count[icon]);
-						++total_count;
-
-						str += m.get_regiment().get_strength();
-						display.top_left_value += m.get_regiment().get_strength();
-						display.top_left_org_value += m.get_regiment().get_org();
-					}
-
-					auto dig_in = ar.get_army().get_dig_in();
-					if(display.top_dig_in == -1) {
-						display.top_dig_in = int8_t(dig_in);
-					} else {
-						display.top_dig_in = std::min(display.top_dig_in, int8_t(dig_in));
-					}
-
-					if(str > max_str) {
-						max_str = str;
-						display.top_left_nation = controller;
-						display.top_left_rebel = dcon::rebel_faction_id{};
-					}
-				}
-			}
-
-			display.top_left_org_value /= float(total_count);
-			display.top_right_org_value /= float(total_opp_count);
-
-			float a_str = 0;
-			float d_str = 0;
-
-			for(auto reg : state.world.land_battle_get_reserves(lbattle)) {
-				auto reg_str = state.world.regiment_get_strength(reg.regiment);
-				if(reg_str > state.defines.alice_reg_deploy_from_reserve_str && state.world.regiment_get_org(reg.regiment) >= state.defines.alice_reg_deploy_from_reserve_org) {
-					if((reg.flags & military::reserve_regiment::is_attacking) != 0)
-						a_str += reg_str;
-					else
-						d_str += reg_str;
-				}
-			}
-
-			auto& att_back = state.world.land_battle_get_attacker_back_line(lbattle);
-			auto& def_back = state.world.land_battle_get_defender_back_line(lbattle);
-			auto& att_front = state.world.land_battle_get_attacker_front_line(lbattle);
-			auto& def_front = state.world.land_battle_get_defender_front_line(lbattle);
-			for(auto r : att_back) {
-				if(r)
-					a_str += state.world.regiment_get_strength(r);
-			}
-			for(auto r : att_front) {
-				if(r)
-					a_str += state.world.regiment_get_strength(r);
-			}
-			for(auto r : def_back) {
-				if(r)
-					d_str += state.world.regiment_get_strength(r);
-			}
-			for(auto r : def_front) {
-				if(r)
-					d_str += state.world.regiment_get_strength(r);
-			}
-			if(state.world.land_battle_get_war_attacker_is_attacker(lbattle) == player_is_attacker) {
-				display.battle_progress = a_str / (a_str + d_str);
-			} else {
-				display.battle_progress = d_str / (a_str + d_str);
-			}
-
-			battle->set_visible(state, true);
-			siege->set_visible(state, false);
-			top_icon->base_data.position.x = -68;
-			top_right_icon->set_visible(state, true);
-			small_top_icon->base_data.position.x = -78;
-			small_top_right_icon->set_visible(state, true);
-		} else if(nbattle) {
-			float max_str = 0.0f;
-			float max_opp_str = 0.0f;
-			int32_t total_count = 0;
-			int32_t total_opp_count = 0;
-
-			auto w = state.world.naval_battle_get_war_from_naval_battle_in_war(nbattle);
-			bool player_is_attacker = w ? military::is_attacker(state, w, state.local_player_nation) : false;
-
-			display.top_left_status = 6;
-
-			for(auto ar : state.world.naval_battle_get_navy_battle_participation(nbattle)) {
-				auto controller = ar.get_navy().get_controller_from_navy_control();
-				// either navies opposed to the player while the player is involved, or navies which are part of the attacking side of the war while the player is not involved
-				if((!controller || (player_involved_battle && military::is_attacker(state, w, controller) != player_is_attacker)) || (!player_involved_battle && military::is_attacker(state, w, controller))) {
-					set_flags.template operator() < dcon::navy_fat_id, true > (ar.get_navy());
-
-
-					++display.right_frames;
-
-					float str = 0.0f;
-					for(auto m : state.world.navy_get_navy_membership(ar.get_navy())) {
-						++total_opp_count;
-
-						str += m.get_ship().get_strength();
-						display.top_right_value += m.get_ship().get_strength();
-						display.top_right_org_value += m.get_ship().get_org();
-					}
-
-					if(str > max_opp_str) {
-						max_opp_str = str;
-						display.top_right_nation = controller;
-						display.top_right_rebel = dcon::rebel_faction_id{};
-					}
-				} else { // same side
-					float str = 0.0f;
-					for(auto m : state.world.navy_get_navy_membership(ar.get_navy())) {
-						set_flags.template operator() < dcon::navy_fat_id, false > (ar.get_navy());
-						auto icon = state.military_definitions.unit_base_definitions[m.get_ship().get_type()].icon - 1;
-						if(uint32_t(icon) >= by_icon_count.size()) {
-							by_icon_count.resize(icon + 1, 0);
-						}
-						++(by_icon_count[icon]);
-						++total_count;
-
-						str += m.get_ship().get_strength();
-						display.top_left_value += m.get_ship().get_strength();
-						display.top_left_org_value += m.get_ship().get_org();
-					}
-
-					if(str > max_str) {
-						max_str = str;
-						display.top_left_nation = controller;
-						display.top_left_rebel = dcon::rebel_faction_id{};
-					}
-				}
-			}
-
-			display.top_left_org_value /= float(total_count);
-			display.top_right_org_value /= float(total_opp_count);
-
-			float attacker_combat_score = 0;
-			float defender_combat_score = 0;
-
-			auto slots = state.world.naval_battle_get_slots(nbattle);
-
-			for(uint32_t j = slots.size(); j-- > 0;) {
-				switch(slots[j].flags & military::ship_in_battle::mode_mask) {
-				case military::ship_in_battle::mode_seeking:
-				case military::ship_in_battle::mode_approaching:
-				case military::ship_in_battle::mode_retreating:
-				case military::ship_in_battle::mode_engaged:
-					if((slots[j].flags & military::ship_in_battle::is_attacking) != 0)
-						attacker_combat_score += military::get_ship_combat_score(state, slots[j].ship);
-					else
-						defender_combat_score += military::get_ship_combat_score(state, slots[j].ship);
-					break;
-				default:
-					break;
-				}
-			}
-
-			if(state.world.naval_battle_get_war_attacker_is_attacker(nbattle) == player_is_attacker) {
-				display.battle_progress = attacker_combat_score / (attacker_combat_score + defender_combat_score);
-			} else {
-				display.battle_progress = defender_combat_score / (attacker_combat_score + defender_combat_score);
-			}
-
-			battle->set_visible(state, true);
-			siege->set_visible(state, false);
-			top_icon->base_data.position.x = -68;
-			top_right_icon->set_visible(state, true);
-			small_top_icon->base_data.position.x = -78;
-			small_top_right_icon->set_visible(state, true);
-		}
-		// no battle
-		else {
-			// if sea province
-			if(prov.index() < state.province_definitions.first_sea_province.index()) {
-				for(auto a : state.world.province_get_army_location(prov)) {
-					if(!(a.get_army().get_navy_from_army_transport())) {
-
-						set_flags.template operator() < dcon::army_fat_id, false > (a.get_army());
-						display.top_army_id = a.get_army();
-					}
-				}
-			} else { // if land province
-				auto navies = state.world.province_get_navy_location(prov);
-				if(navies.begin() == navies.end()) {
-					return;
-				} else {
-					for(auto n : navies) {
-						set_flags.template operator() < dcon::navy_fat_id, false > (n.get_navy());
-					}
-				}
-			}
-		}
-
-
-		display.colors_used = 0;
-
-		if(found_selected) {
-			display.colors[display.colors_used] = outline_color::gold;
-			++display.colors_used;
-		}
-		if(!all_selected) {
-			display.colors[display.colors_used] = outline_color::blue;
-			++display.colors_used;
-		}
-		if(!player_involved_battle) {
-			if(found_enemy) {
-				display.colors[display.colors_used] = outline_color::red;
-				++display.colors_used;
-			}
-		}
-		if(found_ally) {
-			display.colors[display.colors_used] = outline_color::cyan;
-			++display.colors_used;
-		}
-		if(found_other) {
-			display.colors[display.colors_used] = outline_color::gray;
-			++display.colors_used;
-		}
-
-
-
-		if(top_right_found_enemy) {
-			display.top_right_color = outline_color::red;
-		}
-
-		if(top_right_found_ally) {
-			display.top_right_color = outline_color::cyan;
-		}
-		if(top_right_found_other) {
-			display.top_right_color = outline_color::gray;
-		}
-
-
-
-		if(!nbattle && !lbattle) {
-			if(prov.index() < state.province_definitions.first_sea_province.index()) {
-				std::function<bool(dcon::army_id)> filter;
-
-				if(display.colors[0] == outline_color::gold) {
-					//display.top_left_nation = state.local_player_nation;
-					display.top_left_rebel = dcon::rebel_faction_id{};
-					filter = [&](dcon::army_id a) { return military::get_effective_unit_commander(state, a) == state.local_player_nation && state.is_selected(a); };
-				} else if(display.colors[0] == outline_color::blue) {
-					//display.top_left_nation = state.local_player_nation;
-					display.top_left_rebel = dcon::rebel_faction_id{};
-					filter = [&](dcon::army_id a) { return military::get_effective_unit_commander(state, a) == state.local_player_nation && !state.is_selected(a); };
-				} else if(display.colors[0] == outline_color::cyan) {
-					filter = [&](dcon::army_id a) {
-						auto n = state.world.army_get_controller_from_army_control(a);
-						return n != state.local_player_nation && military::are_allied_in_war(state, n, state.local_player_nation);
-						};
-				} else if(display.colors[0] == outline_color::red) {
-					filter = [&](dcon::army_id a) {
-						auto n = state.world.army_get_controller_from_army_control(a);
-						return !n || military::are_at_war(state, n, state.local_player_nation);
-						};
-				} else if(display.colors[0] == outline_color::gray) {
-					filter = [&](dcon::army_id a) {
-						auto n = state.world.army_get_controller_from_army_control(a);
-						return n != state.local_player_nation && !military::are_allied_in_war(state, n, state.local_player_nation) && !military::are_at_war(state, n, state.local_player_nation);
-						};
-				}
-
-				float max_str = 0.0f;
-
-				int32_t total_count = 0;
-				int32_t ucount = 0;
-
-				for(auto a : state.world.province_get_army_location(prov)) {
-					if(!(a.get_army().get_navy_from_army_transport()) && filter(a.get_army())) {
-						++ucount;
-						float str = 0.0f;
-						for(auto m : state.world.army_get_army_membership(a.get_army())) {
-							auto icon = state.military_definitions.unit_base_definitions[m.get_regiment().get_type()].icon - 1;
-							icon = std::max(icon, 0);
-							if(uint32_t(icon) >= by_icon_count.size()) {
-								by_icon_count.resize(icon + 1, 0);
-							}
-							++(by_icon_count[icon]);
-							++total_count;
-
-							str += m.get_regiment().get_strength();
-							display.is_army = true;
-							display.top_left_value += m.get_regiment().get_strength();
-							display.top_left_org_value += m.get_regiment().get_org();
-						}
-
-						auto frame = status_frame(state, a.get_army());
-						if(display.top_left_status == -1) {
-							display.top_left_status = int8_t(frame);
-						} else if(display.top_left_status == int8_t(frame)) {
-
-						} else {
-							display.top_left_status = 0;
-						}
-
-						auto dig_in = a.get_army().get_dig_in();
-						if(display.top_dig_in == -1) {
-							display.top_dig_in = int8_t(dig_in);
-						} else {
-							display.top_dig_in = std::min(display.top_dig_in, int8_t(dig_in));
-						}
-
-						if(str > max_str) {
-							max_str = str;
-							display.top_left_nation = state.world.army_get_controller_from_army_control(a.get_army());
-							display.top_left_rebel = state.world.army_get_controller_from_army_rebel_control(a.get_army());
-						}
-					}
-				}
-
-				if(ucount > 1 && display.colors_used == 1) {
-					display.colors_used = 2;
-					display.colors[1] = display.colors[0];
-				}
-
-				display.top_left_org_value /= float(total_count);
-
-				battle->set_visible(state, false);
-				siege->set_visible(state, state.world.province_get_siege_progress(prov) > 0.f);
-				top_icon->base_data.position.x = -30;
-				top_right_icon->set_visible(state, false);
-				small_top_icon->base_data.position.x = -30;
-				small_top_right_icon->set_visible(state, false);
-			} else {
-				std::function<bool(dcon::navy_id)> filter;
-				display.top_left_rebel = dcon::rebel_faction_id{};
-
-				if(display.colors[0] == outline_color::gold) {
-					//display.top_left_nation = state.local_player_nation;
-					filter = [&](dcon::navy_id a) { return military::get_effective_unit_commander(state, a) == state.local_player_nation && state.is_selected(a); };
-				} else if(display.colors[0] == outline_color::blue) {
-					//display.top_left_nation = state.local_player_nation;
-					filter = [&](dcon::navy_id a) { return military::get_effective_unit_commander(state, a) == state.local_player_nation && !state.is_selected(a); };
-				} else if(display.colors[0] == outline_color::cyan) {
-					filter = [&](dcon::navy_id a) {
-						auto n = state.world.navy_get_controller_from_navy_control(a);
-						return n != state.local_player_nation && military::are_allied_in_war(state, n, state.local_player_nation);
-						};
-				} else if(display.colors[0] == outline_color::red) {
-					filter = [&](dcon::navy_id a) {
-						auto n = state.world.navy_get_controller_from_navy_control(a);
-						return military::are_at_war(state, n, state.local_player_nation);
-						};
-				} else if(display.colors[0] == outline_color::gray) {
-					filter = [&](dcon::navy_id a) {
-						auto n = state.world.navy_get_controller_from_navy_control(a);
-						return n != state.local_player_nation && !military::are_allied_in_war(state, n, state.local_player_nation) && !military::are_at_war(state, n, state.local_player_nation);
-						};
-				}
-
-				float max_str = 0.0f;
-				int32_t total_count = 0;
-				int32_t ucount = 0;
-
-				for(auto a : state.world.province_get_navy_location(prov)) {
-					if(filter(a.get_navy())) {
-						++ucount;
-						float str = 0.0f;
-						for(auto m : state.world.navy_get_navy_membership(a.get_navy())) {
-							auto icon = state.military_definitions.unit_base_definitions[m.get_ship().get_type()].icon - 1;
-							if(uint32_t(icon) >= by_icon_count.size()) {
-								by_icon_count.resize(icon + 1, 0);
-							}
-							++(by_icon_count[icon]);
-							++total_count;
-
-							str += m.get_ship().get_strength();
-							display.top_left_value += m.get_ship().get_strength();
-							display.top_left_org_value += m.get_ship().get_org();
-						}
-
-						auto frame = status_frame(state, a.get_navy());
-						if(display.top_left_status == -1) {
-							display.top_left_status = int8_t(frame);
-						} else if(display.top_left_status == int8_t(frame)) {
-
-						} else {
-							display.top_left_status = 0;
-						}
-
-						if(str > max_str) {
-							max_str = str;
-							display.top_left_nation = state.world.navy_get_controller_from_navy_control(a.get_navy());
-						}
-					}
-				}
-
-				if(ucount > 1 && display.colors_used == 1) {
-					display.colors_used = 2;
-					display.colors[1] = display.colors[0];
-				}
-
-				display.top_left_org_value /= float(total_count);
-
-				battle->set_visible(state, false);
-				siege->set_visible(state, state.world.province_get_siege_progress(prov) > 0);
-				top_icon->base_data.position.x = -30;
-				top_right_icon->set_visible(state, false);
-				small_top_icon->base_data.position.x = -30;
-				small_top_right_icon->set_visible(state, false);
-			}
-		}
-
-		if(display.top_left_nation == state.local_player_nation) {
-			int32_t max_index = 0;
-			for(uint32_t i = 1; i < by_icon_count.size(); ++i) {
-				if(by_icon_count[i] > by_icon_count[max_index])
-					max_index = int32_t(i);
-			}
-			display.common_unit_1 = int8_t(max_index);
-
-			if(by_icon_count.size() > 0) {
-				by_icon_count[max_index] = 0;
-				max_index = 0;
-				for(uint32_t i = 1; i < by_icon_count.size(); ++i) {
-					if(by_icon_count[i] > by_icon_count[max_index])
-						max_index = int32_t(i);
-				}
-				if(by_icon_count[max_index] > 0)
-					display.common_unit_2 = int8_t(max_index);
-			}
-		}
+		// each of them is updated when it appears
+		show(state, battle, in_battle);
+		show(state, units, !in_battle);
+		show(state, siege, !in_battle && state.world.province_get_siege_progress(prov) > 0.0f);
 	}
-
 
 	void impl_render(sys::state& state, int32_t x, int32_t y) noexcept override {
 		if(populated) {
@@ -1898,7 +725,13 @@ public:
 				return;
 			}
 			visible = true;
-		
+
+			// below the feet of the soldiers when they are there
+			auto const higher = int16_t(map::are_unit_models_shown(state) ? 0 : 26);
+			place(units, -26, int16_t(-10 - higher));
+			place(battle, -59, int16_t(-10 - higher));
+			place(siege, -34, int16_t(11 - higher));
+
 			auto new_position = xy_pair{ int16_t(screen_pos.x), int16_t(screen_pos.y) };
 			window_element_base::base_data.position = new_position;
 			window_element_base::impl_render(state, new_position.x, new_position.y);
@@ -1909,8 +742,11 @@ public:
 		if(payload.holds_type<dcon::province_id>()) {
 			payload.emplace<dcon::province_id>(prov);
 			return message_result::consumed;
-		} else if(payload.holds_type<top_display_parameters*>()) {
-			payload.emplace<top_display_parameters*>(&display);
+		} else if(payload.holds_type<unit_counter_province>()) {
+			payload.emplace<unit_counter_province>(unit_counter_province{ prov });
+			return message_result::consumed;
+		} else if(payload.holds_type<plate_contents*>()) {
+			payload.emplace<plate_contents*>(&contents);
 			return message_result::consumed;
 		} else if(payload.holds_type< toggle_unit_grid>()) {
 			auto with_shift = any_cast<toggle_unit_grid>(payload).with_shift;
@@ -1951,37 +787,17 @@ public:
 					}
 				}
 
+				// next to what can be seen of the plates
 				auto location = get_absolute_non_mirror_location(state, *this);
-				if(state.map_state.get_zoom() >= big_counter_cutoff) {
-					int32_t height = 60;
-					int32_t left = -30;
-					int32_t right = 31;
-					if(siege->is_visible()) {
-						height = 80;
-						right = 48;
-						left = -49;
-					} else if(battle->is_visible()) {
-						height = 80;
-						right = 62;
-						left = -62;
-					}
-					location.x += int16_t(left);
-					location.y -= 30;
-					state.ui_state.unit_details_box->open(state, location, ui::xy_pair{int16_t(right - left), int16_t(height)}, prov, false);
-				} else {
-					if(siege->is_visible()) {
-						location.x -= 49;
-						location.y -= 10;
-						state.ui_state.unit_details_box->open(state, location, ui::xy_pair{int16_t(97), int16_t(39)}, prov, false);
-					} else if(battle->is_visible()) {
-						location.x -= 62;
-						location.y -= 10;
-						state.ui_state.unit_details_box->open(state, location, ui::xy_pair{int16_t(124), int16_t(39)}, prov, false);
-					} else {
-						location.x -= 30;
-						location.y -= 10;
-						state.ui_state.unit_details_box->open(state, location, ui::xy_pair{int16_t(60), int16_t(19)}, prov, false);
-					}
+				if(battle && battle->is_visible()) {
+					location.x += int16_t(battle->base_data.position.x - 19);
+					location.y += int16_t(battle->base_data.position.y + 18);
+					state.ui_state.unit_details_box->open(state, location, ui::xy_pair{ int16_t(157), int16_t(31) }, prov, false);
+				} else if(units) {
+					bool const with_siege = siege && siege->is_visible();
+					location.x += int16_t(units->base_data.position.x - 13);
+					location.y += int16_t(units->base_data.position.y + 24);
+					state.ui_state.unit_details_box->open(state, location, ui::xy_pair{ int16_t(80), int16_t(with_siege ? 47 : 24) }, prov, false);
 				}
 			}
 
@@ -1995,6 +811,110 @@ public:
 			return window_element_base::impl_probe_mouse(state, x, y, type);
 		else
 			return mouse_probe{ nullptr, ui::xy_pair{} };
+	}
+
+private:
+	static void show(sys::state& state, element_base* plate, bool is_visible) {
+		if(plate)
+			plate->set_visible(state, is_visible);
+	}
+	static void place(element_base* plate, int16_t x, int16_t y) {
+		if(plate)
+			plate->base_data.position = xy_pair{ x, y };
+	}
+
+	static void add_to_side(sys::state& state, plate_units& side, dcon::army_id army) {
+		float strength = 0.0f;
+		for(auto m : state.world.army_get_army_membership(army)) {
+			strength += m.get_regiment().get_strength();
+			side.organisation += m.get_regiment().get_org();
+			++side.count;
+		}
+		side.strength += strength;
+		if(strength > side.largest) {
+			side.largest = strength;
+			side.nation = state.world.army_get_controller_from_army_control(army);
+			side.rebels = state.world.army_get_controller_from_army_rebel_control(army);
+		}
+	}
+	static void add_to_side(sys::state& state, plate_units& side, dcon::navy_id navy) {
+		float strength = 0.0f;
+		for(auto m : state.world.navy_get_navy_membership(navy)) {
+			strength += m.get_ship().get_strength();
+			side.organisation += m.get_ship().get_org();
+			++side.count;
+		}
+		side.strength += strength;
+		if(strength > side.largest) {
+			side.largest = strength;
+			side.nation = state.world.navy_get_controller_from_navy_control(navy);
+		}
+	}
+
+	// the side of the player is on the left; when it is somebody else's war, the side that is defending itself
+	static bool is_on_the_right(sys::state& state, dcon::war_id war, dcon::nation_id controller) {
+		if(!controller)
+			return true; // rebels
+		return war && military::is_attacker(state, war, controller) != military::is_attacker(state, war, state.local_player_nation);
+	}
+
+	// false when there is no battle
+	bool find_battle(sys::state& state) {
+		for(auto b : state.world.province_get_land_battle_location(prov)) {
+			dcon::war_id const war = b.get_battle().get_war_from_land_battle_in_war();
+			for(auto p : state.world.land_battle_get_army_battle_participation(b.get_battle())) {
+				dcon::army_id const army = p.get_army();
+				bool const right = is_on_the_right(state, war, state.world.army_get_controller_from_army_control(army));
+				add_to_side(state, right ? contents.right : contents.left, army);
+			}
+			return true;
+		}
+		for(auto b : state.world.province_get_naval_battle_location(prov)) {
+			dcon::war_id const war = b.get_battle().get_war_from_naval_battle_in_war();
+			for(auto p : state.world.naval_battle_get_navy_battle_participation(b.get_battle())) {
+				dcon::navy_id const navy = p.get_navy();
+				bool const right = is_on_the_right(state, war, state.world.navy_get_controller_from_navy_control(navy));
+				add_to_side(state, right ? contents.right : contents.left, navy);
+			}
+			return true;
+		}
+		return false;
+	}
+
+	template<typename unit_type>
+	static unit_group find_group(sys::state& state, unit_type unit) {
+		auto const commander = military::get_effective_unit_commander(state, unit);
+		if(commander && commander == state.local_player_nation)
+			return state.is_selected(unit) ? unit_group::selected : unit_group::own;
+		if(!commander || military::are_at_war(state, commander, state.local_player_nation))
+			return unit_group::enemy;
+		if(military::are_allied_in_war(state, commander, state.local_player_nation))
+			return unit_group::ally;
+		return unit_group::other;
+	}
+
+	void find_units(sys::state& state) {
+		if(contents.at_sea) {
+			for(auto location : state.world.province_get_navy_location(prov))
+				contents.group = std::min(contents.group, find_group(state, location.get_navy().id));
+			for(auto location : state.world.province_get_navy_location(prov)) {
+				if(find_group(state, location.get_navy().id) == contents.group)
+					add_to_side(state, contents.left, location.get_navy().id);
+			}
+			return;
+		}
+
+		contents.exiled = true;
+		for(auto location : state.world.province_get_army_location(prov)) {
+			if(!location.get_army().get_navy_from_army_transport())
+				contents.group = std::min(contents.group, find_group(state, location.get_army().id));
+		}
+		for(auto location : state.world.province_get_army_location(prov)) {
+			if(!location.get_army().get_navy_from_army_transport() && find_group(state, location.get_army().id) == contents.group) {
+				add_to_side(state, contents.left, location.get_army().id);
+				contents.exiled = contents.exiled && location.get_army().get_black_flag();
+			}
+		}
 	}
 };
 

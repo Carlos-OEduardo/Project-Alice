@@ -2405,15 +2405,7 @@ public:
 };
 
 enum province_subtab_toggle_signal {
-	economy = 1,
 	tiles = 2
-};
-
-class economy_data_toggle : public button_element_base {
-public:
-	void button_action(sys::state& state) noexcept override {
-		send<province_subtab_toggle_signal>(state, parent, province_subtab_toggle_signal::economy);
-	}
 };
 
 class province_tiles_toggle : public button_element_base {
@@ -2436,7 +2428,6 @@ private:
 	province_view_statistics* local_details_window = nullptr;
 	province_view_buildings* local_buildings_window = nullptr;
 	province_window_colony* colony_window = nullptr;
-	element_base* economy_window = nullptr;
 	element_base* nf_win = nullptr;
 	element_base* tiles_window = nullptr;
 
@@ -2483,10 +2474,6 @@ public:
 			if(enum_val == province_subtab_toggle_signal::tiles) {
 				tiles_window->set_visible(state, !tiles_window->is_visible());
 			}
-			else if(enum_val == province_subtab_toggle_signal::economy) {
-				
-				economy_window->set_visible(state, !economy_window->is_visible());
-			}
 
 			return message_result::consumed;
 		}
@@ -2512,7 +2499,6 @@ public:
 		local_details_window->impl_on_update(state);
 		local_buildings_window->impl_on_update(state);
 		colony_window->impl_on_update(state);
-		economy_window->impl_on_update(state);
 
 		active_province = state.map_state.get_selected_province();
 

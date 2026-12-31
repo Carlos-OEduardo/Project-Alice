@@ -192,18 +192,12 @@ std::unique_ptr<element_base> province_view_window::make_child(sys::state& state
 		ptr->set_visible(state, false);
 		nf_win = ptr.get();
 		return ptr;
-	} else if(name == "local_economy_view") {
-		// It opened on top of the province window and hid it, with the button that closes it. It now stays closed
-		// until that button is used, and opens beside the window, where alice.gui places it.
-		auto ptr = alice_ui::make_province_economy_overview_body(state);
-		auto const& place = state.ui_defs.gui[id];
-		ptr->base_data.position = place.position;
-		ptr->base_data.flags = uint8_t((ptr->base_data.flags & ~element_data::orientation_mask) | (place.flags & element_data::orientation_mask));
+	} else if(name == "local_economy_view" || name == "toggle-economy-province") {
+		// The economy sheet that opened over the province window with every click, and its button, are not used
+		// here. An invisible element takes their place, so that no plain window is made from the .gui file.
+		auto ptr = make_element_by_type<invisible_element>(state, id);
 		ptr->set_visible(state, false);
-		economy_window = ptr.get();
 		return ptr;
-	} if(name == "toggle-economy-province") {
-		return make_element_by_type<economy_data_toggle>(state, id);
 	} else if(name == "toggle-tiles-province") {
 		return make_element_by_type<province_tiles_toggle>(state, id);
 	} else {

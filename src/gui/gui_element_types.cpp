@@ -3683,6 +3683,18 @@ void scrollbar_track::update_tooltip(sys::state& state, int32_t x, int32_t y, te
 	return opaque_element_base::update_tooltip(state, x, y, contents);
 }
 
+// the slider covers a part of the track, so it has to explain itself as the track does
+tooltip_behavior scrollbar_slider::has_tooltip(sys::state& state) noexcept {
+	if(parent)
+		return parent->has_tooltip(state);
+	return opaque_element_base::has_tooltip(state);
+}
+void scrollbar_slider::update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept {
+	if(parent)
+		return parent->update_tooltip(state, x, y, contents);
+	return opaque_element_base::update_tooltip(state, x, y, contents);
+}
+
 message_result scrollbar_slider::on_lbutton_down(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mods) noexcept {
 	state.ui_state.drag_target = this;
 	return message_result::consumed;
