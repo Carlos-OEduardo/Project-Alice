@@ -329,6 +329,8 @@ enum class message_setting_type : uint8_t {
 	chat_message = 102,
 	embargo_by_nation = 103,
 	embargo_on_nation = 104,
+	land_battle_over = 105,
+	naval_battle_over = 106,
 	count = 128
 };
 
@@ -412,7 +414,9 @@ enum class message_base_type : uint8_t {
 	trade_rights_revoked = 76,
 	naval_combat_starts_by_nation = 77,
 	land_combat_starts_by_nation = 78,
-	count = 79,
+	land_battle_over = 79,
+	naval_battle_over = 80,
+	count = 81,
 };
 
 struct msg_setting_entry {
@@ -541,6 +545,8 @@ constexpr inline msg_setting_entry message_setting_map[size_t(message_base_type:
 	msg_setting_entry{ message_setting_type::count, message_setting_type::count, message_setting_type::count },//trade_rights_revoked = 76,,
 	msg_setting_entry{ message_setting_type::naval_combat_starts_by_nation,					message_setting_type::count, message_setting_type::count }, //naval_combat_starts_by_nation = 77,
 	msg_setting_entry{ message_setting_type::land_combat_starts_by_nation,					message_setting_type::count, message_setting_type::count }, //naval_combat_starts_by_nation = 78,
+	msg_setting_entry{ message_setting_type::land_battle_over, message_setting_type::count, message_setting_type::count }, //land_battle_over = 79,
+	msg_setting_entry{ message_setting_type::naval_battle_over, message_setting_type::count, message_setting_type::count }, //naval_battle_over = 80,
 
 
 };
