@@ -118,12 +118,57 @@ inline std::string_view budget_line_name(budget_line line) {
 	}
 }
 
-// name of a line as it is written in the window; some of the texts already end with a colon
-inline std::string budget_line_label(sys::state& state, budget_line line) {
+// what the slider of a line does
+inline std::string_view budget_line_description(budget_line line) {
+	switch(line) {
+	case budget_line::poor_tax:
+		return "Takes a part of the money of the poor strata every day. The more you take, the less these POPs can buy. How much of it you really collect depends on your tax efficiency and on your administration.";
+	case budget_line::middle_tax:
+		return "Takes a part of the money of the middle strata every day. The more you take, the less these POPs can buy. How much of it you really collect depends on your tax efficiency and on your administration.";
+	case budget_line::rich_tax:
+		return "Takes a part of the money of the rich strata every day. The more you take, the less these POPs can buy and invest. How much of it you really collect depends on your tax efficiency and on your administration.";
+	case budget_line::tariffs_import:
+		return "A tax on the goods that come from other countries. High tariffs protect your producers, but fewer goods arrive and your POPs and factories pay more for them.";
+	case budget_line::tariffs_export:
+		return "A tax on the goods that are sold to other countries. High tariffs keep more goods at home, but your producers sell less abroad.";
+	case budget_line::army:
+		return "Buys the supplies of the army. Below 100% the soldiers recover their organisation and their losses more slowly.";
+	case budget_line::navy:
+		return "Buys the supplies of the navy. Below 100% the ships are repaired more slowly and recover less of their organisation.";
+	case budget_line::construction:
+		return "The part of the treasury that can be spent every day on what you are building: factories, railroads, forts, naval bases, regiments and ships. A low setting saves money but makes them slower.";
+	case budget_line::education:
+		return "The part of the treasury that goes to public schools every day. They raise the literacy of the POPs of your primary and accepted cultures. High spending also leads more POPs to become clergymen.";
+	case budget_line::administration:
+		return "The part of the treasury that pays the officials of the state every day. They extend its control over the provinces: you collect more taxes and tariffs, fight crime better and build at a lower cost.";
+	case budget_line::social:
+		return "The part of the treasury that is paid every day as pensions and unemployment benefits. It depends on these two social reforms: without them nothing is spent.";
+	case budget_line::military:
+		return "The pay of soldiers and officers. High spending leads more POPs to become soldiers and officers, as in the original game. The supplies of the army and of the navy have their own sliders.";
+	case budget_line::domestic_investment:
+		return "The part of the treasury that is given every day to capitalists and aristocrats. They live better and invest some of it in new factories and railroads, if you are civilized and your economic policy allows it.";
+	case budget_line::overseas:
+		return "Buys goods for your provinces on other continents. Above 50% their POPs become less militant every month, below 50% more militant. Without such provinces nothing is spent.";
+	default:
+		return "";
+	}
+}
+
+// name of a line; some of the texts already end with a colon
+inline std::string budget_line_title(sys::state& state, budget_line line) {
 	auto result = text::produce_simple_string(state, budget_line_name(line));
 	while(!result.empty() && (result.back() == ':' || result.back() == ' '))
 		result.pop_back();
-	return result + ":";
+	return result;
+}
+inline std::string budget_line_label(sys::state& state, budget_line line) {
+	return budget_line_title(state, line) + ":";
+}
+
+inline void describe_budget_line(sys::state& state, text::columnar_layout& contents, budget_line line) {
+	auto box = text::open_layout_box(contents, 0);
+	text::add_unparsed_text_to_layout_box(state, contents, box, budget_line_description(line));
+	text::close_layout_box(contents, box);
 }
 
 // the setting that the slider of a line changes
@@ -445,6 +490,8 @@ public:
 			text::localised_single_sub_box(state, contents, box, "alice_budget_setting_percent", text::variable_type::perc, text::int_percentage{ stored_value });
 			text::close_layout_box(contents, box);
 		}
+		describe_budget_line(state, contents, Line);
+		text::add_line_break_to_layout(state, contents);
 
 		if constexpr(Line == budget_line::poor_tax || Line == budget_line::middle_tax || Line == budget_line::rich_tax) {
 			active_modifiers_description(state, contents, n, 0, sys::national_mod_offsets::tax_efficiency, true);
@@ -461,9 +508,6 @@ public:
 			active_modifiers_description(state, contents, n, 0, sys::national_mod_offsets::min_military_spending, true);
 			active_modifiers_description(state, contents, n, 0, sys::national_mod_offsets::max_military_spending, true);
 		} else if constexpr(Line == budget_line::domestic_investment) {
-			auto const investors = state.world.nation_get_demographics(n, demographics::to_key(state, state.culture_definitions.capitalists))
-				+ state.world.nation_get_demographics(n, demographics::to_key(state, state.culture_definitions.aristocrat));
-			text::add_line(state, contents, "alice_domestic_investment_pops", text::variable_type::x, text::pretty_integer{ int64_t(investors) });
 			active_modifiers_description(state, contents, n, 0, sys::national_mod_offsets::min_domestic_investment, true);
 			active_modifiers_description(state, contents, n, 0, sys::national_mod_offsets::max_domestic_investment, true);
 		} else if constexpr(Line == budget_line::army) {
@@ -486,6 +530,23 @@ private:
 		if(projection)
 			projection->move_slider(state, state.local_player_nation, Line, v);
 		send(state, parent, budget_slider_signal{ Line, v });
+	}
+};
+
+// the name or the icon of a line, that explains what its slider does
+template<class element_type>
+class budget_explained : public element_type {
+public:
+	budget_line line = budget_line::poor_tax;
+
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		auto box = text::open_layout_box(contents, 0);
+		text::add_to_layout_box(state, contents, box, budget_line_title(state, line), text::text_color::yellow);
+		text::close_layout_box(contents, box);
+		describe_budget_line(state, contents, line);
 	}
 };
 
@@ -943,6 +1004,13 @@ class budget_window : public window_element_base {
 		return ptr;
 	}
 
+	template<class element_type>
+	static std::unique_ptr<budget_explained<element_type>> make_explained(sys::state& state, dcon::gui_def_id id, budget_line line) {
+		auto ptr = make_element_by_type<budget_explained<element_type>>(state, id);
+		ptr->line = line;
+		return ptr;
+	}
+
 	void add_percentage(sys::state& state, budget_line line, int16_t x, int16_t y, int16_t width) {
 		if(!percentage_definition)
 			return;
@@ -955,7 +1023,7 @@ class budget_window : public window_element_base {
 	void add_tariff_header(sys::state& state, budget_line line, int16_t x, int16_t y, int16_t width) {
 		if(!header_definition)
 			return;
-		auto ptr = make_element_by_type<simple_text_element_base>(state, header_definition);
+		auto ptr = make_explained<simple_text_element_base>(state, header_definition, line);
 		place(*ptr, x, y);
 		ptr->base_data.size.x = width;
 		ptr->base_data.data.text.txt = state.lookup_key(budget_line_name(line));
@@ -966,11 +1034,12 @@ class budget_window : public window_element_base {
 	// expenses that did not exist in the original game
 	template<budget_line Line>
 	void add_expense_row(sys::state& state, std::string_view label_name, std::string_view slider_name, std::string_view value_name, int16_t y) {
-		auto label = make_element_by_type<simple_text_element_base>(state, label_name);
+		auto label = make_element_by_type<budget_explained<simple_text_element_base>>(state, label_name);
 		auto slider = make_element_by_type<budget_slider<Line>>(state, slider_name);
 		auto value = make_element_by_type<budget_amount_text>(state, value_name);
 		if(!label || !slider || !value)
 			return;
+		label->line = Line;
 		place(*label, 38, y);
 		add_child_to_front(std::move(label));
 
@@ -1045,6 +1114,28 @@ public:
 			return make_welfare_chart(state, id, culture::pop_strata::middle);
 		} else if(name == "chart_2") {
 			return make_welfare_chart(state, id, culture::pop_strata::rich);
+		} else if(name == "tax_0_desc") {
+			return make_explained<simple_text_element_base>(state, id, budget_line::poor_tax);
+		} else if(name == "tax_1_desc") {
+			return make_explained<simple_text_element_base>(state, id, budget_line::middle_tax);
+		} else if(name == "tax_2_desc") {
+			return make_explained<simple_text_element_base>(state, id, budget_line::rich_tax);
+		} else if(name == "nat_stock_land_icon") {
+			return make_explained<image_element_base>(state, id, budget_line::army);
+		} else if(name == "nat_stock_naval_icon") {
+			return make_explained<image_element_base>(state, id, budget_line::navy);
+		} else if(name == "nat_stock_construction_icon") {
+			return make_explained<image_element_base>(state, id, budget_line::construction);
+		} else if(name == "overseas_desc") {
+			return make_explained<simple_text_element_base>(state, id, budget_line::overseas);
+		} else if(name == "education_desc") {
+			return make_explained<simple_text_element_base>(state, id, budget_line::education);
+		} else if(name == "admin_desc") {
+			return make_explained<simple_text_element_base>(state, id, budget_line::administration);
+		} else if(name == "soc_stand_desc") {
+			return make_explained<simple_text_element_base>(state, id, budget_line::social);
+		} else if(name == "mil_spend_desc") {
+			return make_explained<simple_text_element_base>(state, id, budget_line::military);
 		} else if(name == "tax_0_slider") {
 			return make_slider<budget_line::poor_tax>(state, id);
 		} else if(name == "tax_1_slider") {
