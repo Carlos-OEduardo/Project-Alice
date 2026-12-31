@@ -11,6 +11,7 @@
 #include <shellapi.h>
 #include "Objbase.h"
 #include "window.hpp"
+#include "picture_script.hpp"
 
 #include "network/webapi/controllers.hpp"
 
@@ -128,6 +129,7 @@ int WINAPI wWinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPWSTR
 		int headless_speed = 6;
 		bool headless_repeat = false;
 		bool headless = false;
+		std::unique_ptr<window::picture_script> script;
 
 		network::port_forwarder forwarding_apparatus;
 
@@ -284,6 +286,11 @@ int WINAPI wWinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPWSTR
 						headless_speed = std::atoi(str.c_str());
 						i++;
 					}
+				} else if(native_string(parsed_cmd[i]) == NATIVE("-pictures")) {
+					if(i + 1 < num_params) {
+						script = std::make_unique<window::picture_script>(simple_fs::native_to_utf8(native_string(parsed_cmd[i + 1])));
+						i++;
+					}
 				}
 			}
 
@@ -348,7 +355,7 @@ int WINAPI wWinMain(HINSTANCE /*hInstance*/, HINSTANCE /*hPrevInstance*/, LPWSTR
 			std::thread ui_cache_update([&]() { game_state.ui_cached_data.process_update(game_state); });
 
 			// entire game runs during this line
-			window::create_window(game_state, window::creation_parameters{ 1024, 780, window::window_state::maximized, game_state.user_settings.prefer_fullscreen });
+			window::create_window(game_state, window::creation_parameters{ 1024, 780, window::window_state::maximized, game_state.user_settings.prefer_fullscreen, script.get() });
 			game_state.quit_signaled.store(true, std::memory_order_release);
 
 			update_thread.join();

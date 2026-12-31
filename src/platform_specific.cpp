@@ -1,4 +1,6 @@
 
+#include "picture_script.cpp"
+
 #ifdef _WIN64
 // WINDOWS implementations go here
 
