@@ -1379,6 +1379,8 @@ void state::render() { // called to render the frame may (and should) delay retu
 				new_messages.pop();
 				c6 = new_messages.front();
 			}
+			if(new_messages.empty())
+				message_pause.store(false, std::memory_order::release);
 			// Naval Combat Reports
 			auto* c7 = naval_battle_reports.front();
 			while(c7) {
@@ -5549,6 +5551,8 @@ void state::game_loop() {
 			if(network_mode != sys::network_mode_type::host) { // prevent host from pausing the game with open event windows
 				upause = upause || ui::events_pause_test(*this);
 			}
+			// a day passes faster than a window opens: without this the game stops some days after the message
+			upause = upause || (message_pause.load(std::memory_order::acquire) && current_scene.accept_events && !new_messages.empty());
 
 			if(speed <= 0 || upause || internally_paused || current_scene.enforced_pause) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(15));
