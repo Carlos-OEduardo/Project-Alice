@@ -364,6 +364,7 @@ public:
 class message_log_text : public multiline_button_element_base {
 public:
 	void on_update(sys::state& state) noexcept override;
+	void button_action(sys::state& state) noexcept override;
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
 		return tooltip_behavior::variable_tooltip;
 	}
@@ -390,6 +391,12 @@ protected:
 	bool is_reversed() override {
 		return false;
 	}
+
+public:
+	// the button that shows the text of a row; every row has the same font and size
+	element_base* get_row_text(sys::state& state) {
+		return row_windows.empty() ? nullptr : row_windows[0]->get_child_by_name(state, "messagelogbutton");
+	}
 };
 
 enum class message_settings_category : uint8_t {
@@ -399,9 +406,9 @@ enum class message_settings_category : uint8_t {
 class message_log_close_button : public generic_close_button {
 public:
 	void button_action(sys::state& state) noexcept override {
+		generic_close_button::button_action(state);
 		if(state.ui_state.menubar_window)
 			state.ui_state.menubar_window->impl_on_update(state);
-		generic_close_button::button_action(state);
 	}
 };
 
@@ -453,13 +460,24 @@ public:
 	}
 };
 
+// A message together with its line in the log. The line is written when the message arrives, so that it keeps telling what was true at that moment.
+struct logged_message : public notification::message {
+	text::layout line;
+
+	logged_message(notification::message const& m) : notification::message(m) { }
+};
+
 class message_log_window : public window_element_base {
-	std::vector<bool> cat_filters;
+	std::vector<bool> cat_filters; // the categories that the player has switched off
 	message_log_listbox* log_list = nullptr;
 
-public:
-	std::vector<notification::message> messages;
+	void write_line(sys::state& state, logged_message& m);
 
+public:
+	std::vector<logged_message> messages;
+
+	void add_message(sys::state& state, notification::message const& m);
+	void on_reset_text(sys::state& state) noexcept override;
 	void on_create(sys::state& state) noexcept override;
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override;
 	void on_update(sys::state& state) noexcept override;

@@ -964,8 +964,7 @@ public:
 		if(name == "messagelog_window") {
 			auto ptr = make_element_by_type<message_log_window>(state, id);
 			ptr->base_data.position.y += 1; //nudge
-			state.ui_state.msg_log_window = ptr.get();
-			ptr->set_visible(state, false);
+			state.ui_state.msg_log_window = ptr.get(); // open from the start; the arrow on it closes it
 			return ptr;
 		} else if(name == "minimap_bg") {
 			return make_element_by_type<opaque_element_base>(state, id);
