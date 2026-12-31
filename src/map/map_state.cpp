@@ -1619,7 +1619,9 @@ void map_state::update(sys::state& state) {
 	glm::vec2 pos_before_zoom;
 	bool valid_pos = screen_to_map(mouse_pos, screen_size, view_mode, pos_before_zoom);
 
-	auto zoom_diff = (zoom_change * seconds_since_last_update) / (1 / zoom);
+	// A slow frame must not turn one click of the wheel into a jump to the farthest view
+	auto const zoom_step_seconds = std::min(seconds_since_last_update, 0.1f);
+	auto zoom_diff = (zoom_change * zoom_step_seconds) / (1 / zoom);
 	zoom += zoom_diff;
 	zoom_change *= std::exp(-seconds_since_last_update * state.user_settings.zoom_speed);
 	zoom = glm::clamp(zoom, min_zoom, max_zoom);
@@ -1666,7 +1668,7 @@ void map_state::update(sys::state& state) {
 	glm::vec2 pos_before_keyboard_zoom;
 	valid_pos = screen_to_map(screen_center, screen_size, view_mode, pos_before_keyboard_zoom);
 
-	auto keyboard_zoom_diff = (keyboard_zoom_change * seconds_since_last_update) / (1 / zoom);
+	auto keyboard_zoom_diff = (keyboard_zoom_change * zoom_step_seconds) / (1 / zoom);
 	zoom += keyboard_zoom_diff;
 	keyboard_zoom_change *= std::exp(-seconds_since_last_update * state.user_settings.zoom_speed);
 	zoom = glm::clamp(zoom, min_zoom, max_zoom);
