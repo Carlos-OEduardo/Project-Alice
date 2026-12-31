@@ -224,31 +224,101 @@ void populate_event_submap(sys::state& state, text::substitution_map& sub, std::
 	}
 }
 
+// the smallest letters in which the text of an option is written to make it fit
+constexpr int32_t smallest_option_letters = 9;
+
+// how wide a text is when it is written in one line
+float width_in_one_line(sys::state& state, std::string const& content, uint16_t font_id) {
+	text::layout measured;
+	text::single_line_layout sl{ measured, text::layout_parameters{ 0, 0, std::numeric_limits<int16_t>::max(), 0, font_id, 0, text::alignment::left, text::text_color::black, true, true }, text::layout_base::rtl_status::ltr };
+	sl.add_text(state, content);
+	return sl.box.x_position;
+}
+
+void event_option_button::on_create(sys::state& state) noexcept {
+	full_size_font = base_data.data.button.font_handle;
+	button_element_base::on_create(state);
+}
+
+void event_option_button::on_reset_text(sys::state& state) noexcept {
+	button_element_base::on_reset_text(state);
+	fitted_texts.clear(); // the letters may have changed, so the next update lays the text out again
+}
+
+// The round button at the end of the row covers a part of this one, and hid the end of the long texts. The text is
+// written in what is left of the button, and the letters of all the options of an event are made smaller, all alike,
+// when one of the texts would not fit.
+void event_option_button::fit_text(sys::state& state, std::vector<std::string> const& option_texts, int32_t index) {
+	std::string all_texts;
+	for(auto const& t : option_texts) {
+		all_texts += t;
+		all_texts += '\n';
+	}
+	if(all_texts == fitted_texts && cached_text == option_texts[index])
+		return;
+	fitted_texts = std::move(all_texts);
+	cached_text = option_texts[index];
+
+	auto const margin = int32_t(base_data.size.y) / 4;
+	int32_t left = margin;
+	int32_t right = int32_t(base_data.size.x) - margin;
+	if(auto round_button = parent ? parent->get_child_by_name(state, "auto_button") : nullptr; round_button) {
+		auto const start = int32_t(round_button->base_data.position.x) - int32_t(base_data.position.x);
+		if(start > int32_t(base_data.size.x) / 2)
+			right = std::min(right, start - margin / 2);
+		else
+			left = std::max(left, start + int32_t(round_button->base_data.size.x) + margin / 2);
+	}
+	auto const room = float(right - left);
+
+	auto font = full_size_font;
+	if(!state.user_settings.use_classic_fonts) { // the classic fonts exist only in the sizes of their files
+		for(auto const& t : option_texts) {
+			while(text::size_from_font_id(font) > smallest_option_letters && width_in_one_line(state, t, font) >= room)
+				--font; // the size is kept in the lowest bits
+		}
+	}
+	base_data.data.button.font_handle = font;
+	text_is_cut = width_in_one_line(state, cached_text, font) >= room;
+
+	internal_layout.contents.clear();
+	internal_layout.number_of_lines = 0;
+	text::single_line_layout sl{ internal_layout, text::layout_parameters{ int16_t(left), 0, int16_t(right), int16_t(base_data.size.y), font, 0, text::alignment::center, black_text ? text::text_color::black : text::text_color::white, true, true },
+		state.world.locale_get_native_rtl(state.font_collection.get_current_locale()) ? text::layout_base::rtl_status::rtl : text::layout_base::rtl_status::ltr };
+	sl.add_text(state, cached_text);
+}
+
 void event_option_button::on_update(sys::state& state) noexcept {
 	event_data_wrapper content = retrieve<event_data_wrapper>(state, parent);
 	auto index = retrieve<int32_t>(state, parent);
 
 	text::substitution_map sub;
-	sys::event_option opt;
+	std::array<sys::event_option, sys::max_event_options> options;
 	if(std::holds_alternative<event::pending_human_n_event>(content)) {
 		auto const& phe = std::get<event::pending_human_n_event>(content);
-		opt = state.world.national_event_get_options(std::get<event::pending_human_n_event>(content).e)[index];
+		options = state.world.national_event_get_options(phe.e);
 		populate_event_submap(state, sub, phe);
 	} else if(std::holds_alternative<event::pending_human_f_n_event>(content)) {
 		auto const& phe = std::get<event::pending_human_f_n_event>(content);
-		opt = state.world.free_national_event_get_options(std::get<event::pending_human_f_n_event>(content).e)[index];
+		options = state.world.free_national_event_get_options(phe.e);
 		populate_event_submap(state, sub, phe);
 	} else if(std::holds_alternative<event::pending_human_p_event>(content)) {
 		auto const& phe = std::get<event::pending_human_p_event>(content);
-		opt = state.world.provincial_event_get_options(std::get<event::pending_human_p_event>(content).e)[index];
+		options = state.world.provincial_event_get_options(phe.e);
 		populate_event_submap(state, sub, phe);
 	} else if(std::holds_alternative<event::pending_human_f_p_event>(content)) {
 		auto const& phe = std::get<event::pending_human_f_p_event>(content);
-		opt = state.world.free_provincial_event_get_options(std::get<event::pending_human_f_p_event>(content).e)[index];
+		options = state.world.free_provincial_event_get_options(phe.e);
 		populate_event_submap(state, sub, phe);
 	}
 
-	set_button_text(state, text::resolve_string_substitution(state, opt.name, sub));
+	std::vector<std::string> option_texts;
+	for(int32_t i = 0; i < sys::max_event_options; ++i) {
+		if(i > index && !event::is_valid_option(options[i]))
+			break;
+		option_texts.push_back(text::resolve_string_substitution(state, options[i].name, sub));
+	}
+	fit_text(state, option_texts, index);
 }
 
 void event_auto_button::button_action(sys::state& state) noexcept {
@@ -282,6 +352,12 @@ void event_option_button::update_tooltip(sys::state& state, int32_t x, int32_t y
 	// while the game waits for the player there is no date on which the first option is taken without being chosen
 	bool const taken_in_time = index == 0 && (state.network_mode != sys::network_mode_type::single_player || !events_pause_test(state));
 
+	if(text_is_cut) {
+		auto box = text::open_layout_box(contents);
+		text::add_unparsed_text_to_layout_box(state, contents, box, cached_text);
+		text::close_layout_box(contents, box);
+		text::add_line_break_to_layout(state, contents);
+	}
 	if(std::holds_alternative<event::pending_human_n_event>(content)) {
 		auto const& phe = std::get<event::pending_human_n_event>(content);
 		if(taken_in_time) {

@@ -192,14 +192,13 @@ std::unique_ptr<element_base> province_view_window::make_child(sys::state& state
 		ptr->set_visible(state, false);
 		nf_win = ptr.get();
 		return ptr;
-	} else if(name == "local_economy_view" || name == "toggle-economy-province") {
-		// The economy sheet that opened over the province window with every click, and its button, are not used
-		// here. An invisible element takes their place, so that no plain window is made from the .gui file.
+	} else if(name == "local_economy_view" || name == "toggle-economy-province" || name == "toggle-tiles-province") {
+		// The economy sheet that opened over the province window with every click, the grid of tiles beside the
+		// window, and the buttons of both are not used here. An invisible element takes their place, so that
+		// nothing plain is made from the .gui file.
 		auto ptr = make_element_by_type<invisible_element>(state, id);
 		ptr->set_visible(state, false);
 		return ptr;
-	} else if(name == "toggle-tiles-province") {
-		return make_element_by_type<province_tiles_toggle>(state, id);
 	} else {
 		return nullptr;
 	}

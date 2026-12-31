@@ -14,7 +14,6 @@
 #include "gui_build_unit_large_window.hpp"
 #include "province_templates.hpp"
 #include "nations_templates.hpp"
-#include "gui_province_tiles_window.hpp"
 #include "construction.hpp"
 #include "economy_trade_routes.hpp"
 
@@ -2404,22 +2403,6 @@ public:
 	}
 };
 
-enum province_subtab_toggle_signal {
-	tiles = 2
-};
-
-class province_tiles_toggle : public button_element_base {
-public:
-	void button_action(sys::state& state) noexcept override {
-		send<province_subtab_toggle_signal>(state, parent, province_subtab_toggle_signal::tiles);
-	}
-
-	void on_create(sys::state& state) noexcept override {
-		frame = 1;
-	}
-};
-
-
 class province_view_window : public window_element_base {
 private:
 	dcon::province_id active_province{};
@@ -2429,7 +2412,6 @@ private:
 	province_view_buildings* local_buildings_window = nullptr;
 	province_window_colony* colony_window = nullptr;
 	element_base* nf_win = nullptr;
-	element_base* tiles_window = nullptr;
 
 public:
 	void on_create(sys::state& state) noexcept override {
@@ -2440,11 +2422,6 @@ public:
 		auto ptr = make_element_by_type<build_unit_province_window>(state, "build_unit_view");
 		state.ui_state.build_province_unit_window = ptr.get();
 		add_child_to_front(std::move(ptr));
-
-		auto ptr2 = make_element_by_type<province_tiles_window>(state, "province_tiles_window");
-		tiles_window = ptr2.get();
-		tiles_window->set_visible(state, false);
-		add_child_to_front(std::move(ptr2));
 	}
 
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override;
@@ -2467,14 +2444,6 @@ public:
 		} else if(payload.holds_type<dcon::market_id>()) {
 			dcon::market_id mid = dcon::fatten(state.world, active_province).get_state_membership().get_market_from_local_market();
 			payload.emplace<dcon::market_id>(mid);
-			return message_result::consumed;
-		} else if (payload.holds_type<province_subtab_toggle_signal>()) {
-			auto enum_val = any_cast<province_subtab_toggle_signal>(payload);
-
-			if(enum_val == province_subtab_toggle_signal::tiles) {
-				tiles_window->set_visible(state, !tiles_window->is_visible());
-			}
-
 			return message_result::consumed;
 		}
 		return message_result::unseen;

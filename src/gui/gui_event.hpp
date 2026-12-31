@@ -12,10 +12,17 @@ struct option_taken_notification {
 using event_data_wrapper =  std::variant< event::pending_human_n_event, event::pending_human_f_n_event, event::pending_human_p_event, event::pending_human_f_p_event>;
 
 class event_option_button : public button_element_base {
+	std::string fitted_texts; // the texts of all the options of the event, as they were when this one was laid out
+	uint16_t full_size_font = 0; // the font of the .gui file
+	bool text_is_cut = false;
+
+	void fit_text(sys::state& state, std::vector<std::string> const& option_texts, int32_t index);
 public:
 	sound::audio_instance& get_click_sound(sys::state& state) noexcept override {
 		return sound::get_event_sound(state);
 	}
+	void on_create(sys::state& state) noexcept override;
+	void on_reset_text(sys::state& state) noexcept override;
 	void on_update(sys::state& state) noexcept override;
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
 		return tooltip_behavior::variable_tooltip;
