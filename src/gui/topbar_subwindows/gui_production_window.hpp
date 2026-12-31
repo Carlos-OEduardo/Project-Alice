@@ -1223,10 +1223,7 @@ public:
 		auto prov = retrieve<dcon::province_id>(state, parent);
 		auto state_instance = state.world.province_get_state_membership(prov);
 		dcon::nation_id n = retrieve<dcon::nation_id>(state, parent);
-		disabled = true;
-		for(auto nfid : state.world.in_national_focus) {
-			disabled = command::can_set_national_focus(state, state.local_player_nation, state_instance, nfid) ? false : disabled;
-		}
+		disabled = !command::can_choose_national_focus(state, state.local_player_nation, state_instance);
 		frame = get_icon_frame(state);
 	}
 
