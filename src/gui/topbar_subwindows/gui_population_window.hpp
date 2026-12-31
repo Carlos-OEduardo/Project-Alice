@@ -2324,7 +2324,7 @@ public:
 		auto const share = total > 0.0f ? amount / total : 0.0f;
 		if(share <= 0.0f)
 			set_text(state, "0%");
-		else if(share < 0.0005f)
+		else if(share < 0.001f)
 			set_text(state, "<0.1%");
 		else if(share >= 0.9995f)
 			set_text(state, "100%");

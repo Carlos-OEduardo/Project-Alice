@@ -1126,6 +1126,24 @@ public:
 			return make_explained<image_element_base>(state, id, budget_line::navy);
 		} else if(name == "nat_stock_construction_icon") {
 			return make_explained<image_element_base>(state, id, budget_line::construction);
+		} else if(name == "icon_0") {
+			return make_explained<image_element_base>(state, id, budget_line::poor_tax);
+		} else if(name == "icon_1") {
+			return make_explained<image_element_base>(state, id, budget_line::middle_tax);
+		} else if(name == "icon_2") {
+			return make_explained<image_element_base>(state, id, budget_line::rich_tax);
+		} else if(name == "icon_7") {
+			return make_explained<image_element_base>(state, id, budget_line::education);
+		} else if(name == "icon_8") {
+			return make_explained<image_element_base>(state, id, budget_line::administration);
+		} else if(name == "icon_9") {
+			return make_explained<image_element_base>(state, id, budget_line::social);
+		} else if(name == "icon_10") {
+			return make_explained<image_element_base>(state, id, budget_line::military);
+		} else if(name == "mil_cost_desc") {
+			auto ptr = make_element_by_type<simple_text_element_base>(state, id);
+			ptr->base_data.position.x += 6; // it would touch the name of the line
+			return ptr;
 		} else if(name == "overseas_desc") {
 			return make_explained<simple_text_element_base>(state, id, budget_line::overseas);
 		} else if(name == "education_desc") {
