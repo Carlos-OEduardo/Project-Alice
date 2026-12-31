@@ -825,6 +825,7 @@ struct alignas(64) state {
 	// why a second text buffer? Partly because unit names don't need the extra redirection possibilities of
 	// ordinary game text, partly because I envision the possibility that we may stick dynamic names into
 	// this We also may push this into the save game if we handle unit renaming using this
+	std::vector<char> shown_unit_names; // not saved: the same names, with the letters that the files of the game mean
 
 	ui::definitions ui_defs; // definitions for graphics and ui
 

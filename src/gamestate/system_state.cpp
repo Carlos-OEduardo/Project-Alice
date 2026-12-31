@@ -2043,14 +2043,15 @@ std::string_view state::to_string_view(dcon::unit_name_id tag) const {
 	if(!tag)
 		return std::string_view();
 	assert(size_t(tag.index()) < unit_names_indices.size());
-	auto start_position = unit_names.data() + unit_names_indices[tag.index()];
-	auto data_size = unit_names.size();
+	auto const& names = shown_unit_names.size() == unit_names.size() ? shown_unit_names : unit_names;
+	auto start_position = names.data() + unit_names_indices[tag.index()];
+	auto data_size = names.size();
 	auto end_position = start_position;
-	for(; end_position < unit_names.data() + data_size; ++end_position) {
+	for(; end_position < names.data() + data_size; ++end_position) {
 		if(*end_position == 0)
 			break;
 	}
-	return std::string_view(unit_names.data() + unit_names_indices[tag.index()], size_t(end_position - start_position));
+	return std::string_view(start_position, size_t(end_position - start_position));
 }
 
 dcon::trigger_key state::commit_trigger_data(std::vector<uint16_t> data) {
@@ -4575,6 +4576,10 @@ void state::on_scenario_load() {
 void state::fill_unsaved_data() { // reconstructs derived values that are not directly saved after a save has been loaded
 	// reset ui gamerule settings to match the actual setting of the save
 	gamerule::restore_gamerule_ui_settings(*this);
+
+	shown_unit_names = unit_names;
+	text::put_western_letters(shown_unit_names);
+
 	great_nations.reserve(int32_t(defines.great_nations_count));
 
 
