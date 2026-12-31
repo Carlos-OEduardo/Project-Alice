@@ -2032,13 +2032,20 @@ public:
 // National focuses
 
 struct close_focus_window_notification { };
+struct replace_focus_notification { // no focus is left for this one
+	dcon::national_focus_id new_focus;
+};
+struct remove_focus_notification { // the focus in this state is given up for the new one
+	dcon::state_instance_id location;
+};
 
 class national_focus_icon : public button_element_base {
 public:
 	void on_update(sys::state& state) noexcept override {
 		auto nfid = retrieve<dcon::national_focus_id>(state, parent);
 		auto sid = retrieve<dcon::state_instance_id>(state, parent);
-		disabled = !command::can_set_national_focus(state, state.local_player_nation, sid, nfid);
+		disabled = !command::can_set_national_focus(state, state.local_player_nation, sid, nfid) &&
+			!command::can_replace_national_focus(state, state.local_player_nation, sid, nfid);
 		frame = state.world.national_focus_get_icon(nfid) - 1;
 	}
 
@@ -2075,14 +2082,22 @@ public:
 			}
 			auto state_cap = state.world.state_instance_get_capital(sid);
 			ui::trigger_description(state, contents, state.world.national_focus_get_limit(content), trigger::to_generic(state_cap), trigger::to_generic(state.local_player_nation), -1);
+			if(command::can_replace_national_focus(state, state.local_player_nation, sid, content)) {
+				text::add_line_break_to_layout(state, contents);
+				text::add_line(state, contents, "pw_all_focuses_used");
+			}
 		}
 	}
 
 	void button_action(sys::state& state) noexcept override {
 		auto content = retrieve<dcon::state_instance_id>(state, parent);
 		auto nat_focus = retrieve<dcon::national_focus_id>(state, parent);
-		command::set_national_focus(state, state.local_player_nation, content, nat_focus);
-		send(state, parent, close_focus_window_notification{});
+		if(command::can_replace_national_focus(state, state.local_player_nation, content, nat_focus)) {
+			send(state, parent, replace_focus_notification{ nat_focus });
+		} else {
+			command::set_national_focus(state, state.local_player_nation, content, nat_focus);
+			send(state, parent, close_focus_window_notification{});
+		}
 	}
 };
 
@@ -2155,7 +2170,198 @@ public:
 	}
 };
 
+// The window that asks which focus to give up when all of them are in use. Its layout and its texts are those of the
+// original game, in interface/nationalfocus_overwrite.gui
+
+// The focus of the player in a state. The only one that can be in the state of another nation raises its flashpoint tension
+inline dcon::national_focus_id get_player_focus(sys::state& state, dcon::state_instance_id sid) {
+	if(state.world.state_instance_get_nation_from_state_ownership(sid) == state.local_player_nation)
+		return state.world.state_instance_get_owner_focus(sid);
+	if(state.world.state_instance_get_nation_from_flashpoint_focus(sid) == state.local_player_nation)
+		return state.national_definitions.flashpoint_focus;
+	return dcon::national_focus_id{};
+}
+
+// Some focuses have a second name, for where there is little space
+inline std::string get_short_focus_name(sys::state& state, dcon::national_focus_id nfid) {
+	auto name = state.world.national_focus_get_name(nfid);
+	auto short_name = std::string(state.to_string_view(name)) + "_short";
+	auto result = state.key_is_localized(std::string_view(short_name))
+		? text::produce_simple_string(state, std::string_view(short_name))
+		: text::produce_simple_string(state, name);
+	while(!result.empty() && result.back() == ' ')
+		result.pop_back();
+	return result;
+}
+
+class focus_to_remove_button : public button_element_base {
+public:
+	void button_action(sys::state& state) noexcept override {
+		send(state, parent, remove_focus_notification{ retrieve<dcon::state_instance_id>(state, parent) });
+	}
+
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		auto sid = retrieve<dcon::state_instance_id>(state, parent);
+		auto nfid = get_player_focus(state, sid);
+		if(!nfid)
+			return;
+
+		auto box = text::open_layout_box(contents, 0);
+		text::add_to_layout_box(state, contents, box, sid);
+		text::add_line_break_to_layout_box(state, contents, box);
+		text::add_to_layout_box(state, contents, box, state.world.national_focus_get_name(nfid), text::substitution_map{});
+		text::add_line_break_to_layout_box(state, contents, box);
+		if(auto ptid = state.world.national_focus_get_promotion_type(nfid); ptid) {
+			auto total = state.world.state_instance_get_demographics(sid, demographics::total);
+			auto amount = state.world.state_instance_get_demographics(sid, demographics::to_key(state, ptid));
+			text::add_to_layout_box(state, contents, box, text::format_percentage(total > 0.0f ? amount / total : 0.0f), text::text_color::white);
+		}
+		text::close_layout_box(contents, box);
+		if(auto mid = state.world.national_focus_get_modifier(nfid); mid) {
+			modifier_description(state, contents, mid, 15);
+		}
+	}
+};
+
+class focus_to_remove_icon : public image_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto nfid = get_player_focus(state, retrieve<dcon::state_instance_id>(state, parent));
+		frame = nfid ? state.world.national_focus_get_icon(nfid) - 1 : 0;
+	}
+};
+
+class focus_to_remove_name : public multiline_text_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto sid = retrieve<dcon::state_instance_id>(state, parent);
+		auto focus_name = get_short_focus_name(state, get_player_focus(state, sid));
+		auto state_name = text::get_dynamic_state_name(state, sid);
+
+		auto contents = text::create_endless_layout(state, internal_layout,
+			text::layout_parameters{ 0, 0, base_data.size.x, base_data.size.y, base_data.data.text.font_handle, 0, text::alignment::left,
+				black_text ? text::text_color::black : text::text_color::white, true });
+		auto box = text::open_layout_box(contents);
+		text::substitution_map sub{};
+		text::add_to_substitution_map(sub, text::variable_type::nf, std::string_view(focus_name));
+		text::add_to_substitution_map(sub, text::variable_type::state, std::string_view(state_name));
+		text::localised_format_box(state, contents, box, "nf_overwrite_entry", sub);
+		text::close_layout_box(contents, box);
+	}
+};
+
+class focus_to_remove_item : public listbox_row_element_base<dcon::state_instance_id> {
+public:
+	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
+		if(name == "background") {
+			return make_element_by_type<focus_to_remove_button>(state, id);
+		} else if(name == "nf_icon") {
+			return make_element_by_type<focus_to_remove_icon>(state, id);
+		} else if(name == "nf_name") {
+			return make_element_by_type<focus_to_remove_name>(state, id);
+		} else {
+			return nullptr;
+		}
+	}
+};
+
+class focus_to_remove_list : public listbox_element_base<focus_to_remove_item, dcon::state_instance_id> {
+protected:
+	std::string_view get_row_element_name() override {
+		return "nf_overwrite_entry";
+	}
+};
+
+class replace_focus_header : public multiline_text_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto focus_name = get_short_focus_name(state, retrieve<dcon::national_focus_id>(state, parent));
+
+		auto contents = text::create_endless_layout(state, internal_layout,
+			text::layout_parameters{ 0, 0, base_data.size.x, base_data.size.y, base_data.data.text.font_handle, 0, text::alignment::center,
+				black_text ? text::text_color::black : text::text_color::white, true });
+		auto box = text::open_layout_box(contents);
+		text::substitution_map sub{};
+		text::add_to_substitution_map(sub, text::variable_type::nf, std::string_view(focus_name));
+		text::localised_format_box(state, contents, box, "nf_overwrite_header", sub);
+		text::close_layout_box(contents, box);
+	}
+};
+
+class replace_focus_window : public window_element_base {
+private:
+	focus_to_remove_list* focus_list = nullptr;
+	dcon::state_instance_id target_state{};
+	dcon::national_focus_id new_focus{};
+
+public:
+	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
+		if(name == "window_bg") {
+			return make_element_by_type<draggable_target>(state, id);
+		} else if(name == "close_button") {
+			return make_element_by_type<generic_close_button>(state, id);
+		} else if(name == "header") {
+			return make_element_by_type<replace_focus_header>(state, id);
+		} else if(name == "nf_listbox") {
+			auto ptr = make_element_by_type<focus_to_remove_list>(state, id);
+			focus_list = ptr.get();
+			return ptr;
+		} else {
+			return nullptr;
+		}
+	}
+
+	void ask(sys::state& state, dcon::state_instance_id sid, dcon::national_focus_id nfid) {
+		target_state = sid;
+		new_focus = nfid;
+		if(is_visible())
+			impl_on_update(state);
+		else
+			set_visible(state, true);
+	}
+
+	void on_update(sys::state& state) noexcept override {
+		// the player may have moved on to another state, or have a focus to spare by now
+		if(retrieve<dcon::state_instance_id>(state, parent) != target_state ||
+				!command::can_replace_national_focus(state, state.local_player_nation, target_state, new_focus)) {
+			set_visible(state, false);
+			return;
+		}
+		if(focus_list) {
+			focus_list->row_contents.clear();
+			if(dcon::state_instance_id sid = state.world.nation_get_state_from_flashpoint_focus(state.local_player_nation); sid)
+				focus_list->row_contents.push_back(sid);
+			for(auto so : state.world.nation_get_state_ownership(state.local_player_nation)) {
+				if(so.get_state().get_owner_focus())
+					focus_list->row_contents.push_back(so.get_state().id);
+			}
+			focus_list->update(state);
+		}
+	}
+
+	message_result get(sys::state& state, Cyto::Any& payload) noexcept override {
+		if(payload.holds_type<dcon::national_focus_id>()) {
+			payload.emplace<dcon::national_focus_id>(new_focus);
+			return message_result::consumed;
+		} else if(payload.holds_type<remove_focus_notification>()) {
+			// commands are carried out in the order in which they are given, so there is room for the second one
+			command::set_national_focus(state, state.local_player_nation, any_cast<remove_focus_notification>(payload).location, dcon::national_focus_id{});
+			command::set_national_focus(state, state.local_player_nation, target_state, new_focus);
+			send(state, parent, close_focus_window_notification{});
+			return message_result::consumed;
+		}
+		return window_element_base::get(state, payload);
+	}
+};
+
 class national_focus_window : public window_element_base {
+private:
+	replace_focus_window* replace_window = nullptr;
+
 public:
 	dcon::state_instance_id provided;
 
@@ -2176,6 +2382,27 @@ public:
 
 			add_child_to_front(std::move(ptr));
 		}
+
+		if(state.ui_state.defs_by_name.find(state.lookup_key("nf_overwrite_entry")) != state.ui_state.defs_by_name.end()) {
+			if(auto ptr = make_element_by_type<replace_focus_window>(state, "nf_overwrite_window"); ptr) {
+				// over the middle of the focuses to choose from
+				ptr->base_data.flags &= ~uint8_t(ui::element_data::orientation_mask);
+				auto focuses_bg = get_child_by_name(state, "background");
+				auto replace_bg = ptr->get_child_by_name(state, "window_bg");
+				if(focuses_bg && replace_bg) {
+					ptr->base_data.position.x = int16_t(focuses_bg->base_data.position.x + (focuses_bg->base_data.size.x - replace_bg->base_data.size.x) / 2);
+					ptr->base_data.position.y = int16_t(focuses_bg->base_data.position.y + (focuses_bg->base_data.size.y - replace_bg->base_data.size.y) / 2);
+				}
+				ptr->set_visible(state, false);
+				replace_window = ptr.get();
+				add_child_to_front(std::move(ptr));
+			}
+		}
+	}
+
+	void on_hide(sys::state& state) noexcept override {
+		if(replace_window)
+			replace_window->set_visible(state, false);
 	}
 
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
@@ -2192,6 +2419,10 @@ public:
 	message_result get(sys::state& state, Cyto::Any& payload) noexcept  override {
 		if(payload.holds_type<close_focus_window_notification>()) {
 			set_visible(state, false);
+			return message_result::consumed;
+		} else if(payload.holds_type<replace_focus_notification>()) {
+			if(replace_window)
+				replace_window->ask(state, retrieve<dcon::state_instance_id>(state, this), any_cast<replace_focus_notification>(payload).new_focus);
 			return message_result::consumed;
 		}
 		if(provided) {
