@@ -1,3 +1,4 @@
+#include <array>
 #include <string_view>
 
 #include "nations.hpp"
@@ -93,6 +94,27 @@ bool codepoint_is_line_break(uint32_t c) noexcept {
 	return  c == 0x2029 || c == 0x2028 || c == uint32_t('\n') || c == uint32_t('\r');
 }
 
+std::string western_text_to_utf8(std::string_view txt) {
+	std::string result;
+	result.reserve(txt.length());
+	for(auto c : txt) {
+		auto unicode = win1252toUTF16(c);
+		if(unicode == 0x00A7)
+			unicode = uint16_t('?'); // convert section symbol to ?
+		if(unicode <= 0x007F) {
+			result.push_back(char(unicode));
+		} else if(unicode <= 0x7FF) {
+			result.push_back(char(0xC0 | uint8_t(0x1F & (unicode >> 6))));
+			result.push_back(char(0x80 | uint8_t(0x3F & unicode)));
+		} else { // if unicode <= 0xFFFF
+			result.push_back(char(0xE0 | uint8_t(0x0F & (unicode >> 12))));
+			result.push_back(char(0x80 | uint8_t(0x3F & (unicode >> 6))));
+			result.push_back(char(0x80 | uint8_t(0x3F & unicode)));
+		}
+	}
+	return result;
+}
+
 void consume_csv_file(sys::state& state, char const* file_content, uint32_t file_size, int32_t target_column, bool as_unicode) {
 	auto cpos = file_content;
 
@@ -111,10 +133,13 @@ void consume_csv_file(sys::state& state, char const* file_content, uint32_t file
 			});
 		}
 	} else {
+		// The files of the original game hold each language in its own alphabet: Polish, Hungarian and Czech in the one of
+		// Central Europe (windows-1250), the others in the western one (windows-1252). Russian is left as it was.
+		bool const western = target_column != 4 && target_column != 7 && target_column != 8 && target_column != 9 && target_column != 12;
 		while(cpos < file_content + file_size) {
 			cpos = parsers::parse_fixed_amount_csv_values<14>(cpos, file_content + file_size, ';', [&](std::string_view const* values) {
-				auto key = state.add_key_win1252(values[0]);
-				auto entry = state.add_locale_data_win1252(values[target_column]);
+				auto key = state.add_key_win1252(values[0]); // read as in the scenario, or the texts would not be found
+				auto entry = western ? state.add_locale_data_utf8(western_text_to_utf8(values[target_column])) : state.add_locale_data_win1252(values[target_column]);
 				state.locale_key_to_text_sequence.insert_or_assign(key, entry);
 			});
 		}
@@ -612,6 +637,59 @@ char16_t win1250toUTF16(char in) {
 					u'\u00FA', u'\u0171', u'\u00FC', u'\u00FD', u'\u0163', u'\u02D9'};
 
 	return converted[(uint8_t)in];
+}
+
+// The alphabet of the game's own files. The signs with a meaning of their own in the game, such as the currency sign that
+// is shown as a pound, are the same as above.
+char16_t win1252toUTF16(char in) {
+	auto const code = uint8_t(in);
+	switch(code) {
+	case 0x83:
+		return u'\u0192';
+	case 0x88:
+		return u'\u02C6';
+	case 0x8C:
+		return u'\u0152';
+	case 0x98:
+		return u'\u02DC';
+	case 0x9C:
+		return u'\u0153';
+	case 0x9F:
+		return u'\u0178';
+	case 0x8D:
+	case 0x8F:
+	case 0x9D:
+		return u' ';
+	default:
+		if(code >= 0xA0 && code != 0xA4 && code != 0xAD)
+			return char16_t(code);
+		return win1250toUTF16(in);
+	}
+}
+
+// The names of leaders, ships and armies are kept in the scenario and in the saves with the letters of windows-1250, although
+// the files they come from are written in windows-1252. This puts the letters that were meant in their place. Each one is as
+// long as the one it replaces, so every name still starts at the same position.
+void put_western_letters(std::vector<char>& utf8_text) {
+	std::array<char16_t, 0x0800> meant{};
+	for(int32_t code = 0x80; code <= 0xFF; ++code) {
+		auto const read_as = win1250toUTF16(char(code));
+		auto const in_the_file = win1252toUTF16(char(code));
+		if(read_as != in_the_file && read_as >= 0x0080 && read_as < 0x0800 && in_the_file >= 0x0080 && in_the_file < 0x0800)
+			meant[read_as] = in_the_file;
+	}
+	for(size_t i = 0; i + 1 < utf8_text.size(); ++i) {
+		auto const first = uint8_t(utf8_text[i]);
+		auto const second = uint8_t(utf8_text[i + 1]);
+		if((first & 0xE0) == 0xC0 && (second & 0xC0) == 0x80) { // a letter of two bytes
+			auto const letter = meant[(size_t(first & 0x1F) << 6) | size_t(second & 0x3F)];
+			if(letter != 0) {
+				utf8_text[i] = char(0xC0 | uint8_t(letter >> 6));
+				utf8_text[i + 1] = char(0x80 | uint8_t(letter & 0x3F));
+			}
+			++i;
+		}
+	}
 }
 
 std::string get_commodity_name_with_icon(sys::state& state, dcon::commodity_id cid) {

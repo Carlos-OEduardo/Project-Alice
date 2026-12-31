@@ -941,6 +941,8 @@ void add_to_substitution_map(substitution_map& mp, variable_type key, std::strin
 void consume_csv_file(sys::state& state, char const* file_content, uint32_t file_size, int32_t target_column, bool as_unicode);
 variable_type variable_type_from_name(std::string_view);
 char16_t win1250toUTF16(char in);
+char16_t win1252toUTF16(char in);
+void put_western_letters(std::vector<char>& utf8_text);
 std::string produce_simple_string(sys::state const& state, std::string_view key);
 std::string produce_simple_string(sys::state const& state, dcon::text_key id);
 text::alignment localized_alignment(sys::state& state, text::alignment in);
