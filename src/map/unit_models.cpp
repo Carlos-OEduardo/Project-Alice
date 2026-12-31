@@ -20,6 +20,7 @@ namespace map {
 namespace {
 
 constexpr int32_t late_uniform_year = 1870;
+constexpr int32_t new_countries_per_frame = 2; // because the files of each of them have to be read
 
 class game_files final : public figure_files {
 public:
@@ -260,6 +261,9 @@ unit_models::unit_models() : impl(std::make_unique<implementation>()) { }
 unit_models::~unit_models() = default;
 
 void unit_models::update(sys::state& state) {
+	game_files files(state);
+	impl->painter.read_definitions(files);
+
 	impl->units.clear();
 	auto const first_sea = state.province_definitions.first_sea_province.index();
 	for(auto const p : state.world.in_province) {
@@ -290,6 +294,7 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 	// they stand on the counter, which is larger from this zoom on
 	float const counter_height = (zoom >= 15.0f ? 30.0f : 10.0f) * interface_scale;
 
+	int32_t new_countries = 0;
 	auto& figures = impl->figures;
 	figures.clear();
 	for(auto& unit : impl->units) {
@@ -298,8 +303,11 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 		if(!state.map_state.map_to_screen(state, state.map_state.normalize_map_coord(here), screen_size, on_screen, glm::vec2{ 200.0f, 200.0f }))
 			continue;
 		bool const at_sea = unit.place.index() >= first_sea;
-		if(!unit.prepared)
+		if(!unit.prepared) {
+			if(impl->looks.find(unit.country.index()) == impl->looks.end() && ++new_countries > new_countries_per_frame)
+				continue;
 			impl->prepare(state, files, unit, at_sea);
+		}
 		if(unit.costume < 0)
 			continue;
 
@@ -316,9 +324,8 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 
 		f.turn = at_sea ? 4.1f : 3.6f;
 		if(unit.side != battle_side::none) {
-			// face to face, with room for a horse or a ship
-			bool const is_long = at_sea || state.military_definitions.unit_base_definitions[unit.type].type == military::unit_type::cavalry;
-			float const distance = std::max(31.0f * interface_scale, size * (is_long ? 6.5f : 3.5f));
+			// face to face
+			float const distance = std::max(31.0f * interface_scale, size * impl->painter.room_ahead(unit.costume));
 			f.action = figure_action::attack;
 			f.x += unit.side == battle_side::attacker ? -distance : distance;
 			f.turn = unit.side == battle_side::attacker ? -1.9f : 1.9f;

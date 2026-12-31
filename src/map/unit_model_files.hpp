@@ -60,8 +60,8 @@ struct model_vertex {
 struct model_part {
 	uint32_t first_index = 0;
 	uint32_t index_count = 0;
-	uint32_t vertex_count = 0; // of the whole mesh that the part belongs to
 	int32_t material = -1;
+	int32_t node = -1; // for a mesh that is fixed to a node instead of following the skeleton
 };
 struct model_bone {
 	int32_t node = -1;

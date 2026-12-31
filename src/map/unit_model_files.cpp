@@ -313,8 +313,8 @@ void add_mesh(model& result, raw_mesh const& mesh, raw_skin const* skin, std::ve
 		auto& part = result.parts.emplace_back();
 		part.first_index = uint32_t(result.indices.size());
 		part.index_count = uint32_t(piece.indices.size());
-		part.vertex_count = uint32_t(mesh.positions.size());
 		part.material = piece.material;
+		part.node = follows_skin ? -1 : mesh.node;
 		for(auto index : piece.indices)
 			result.indices.push_back(first_vertex + index);
 	}
@@ -515,7 +515,8 @@ bool read_animation(std::string_view contents, animation& result) {
 	file.skip(8);
 	while(file.left() >= sizeof(chunk_header) && !file.failed) {
 		auto const chunk = file.get<chunk_header>();
-		if(chunk.kind != 202) {
+		bool const is_track = chunk.kind == 200 && chunk.version == 1; // on its own, as one of the files has them
+		if(chunk.kind != 202 && !is_track) {
 			file.skip(std::min(size_t(chunk.length), file.left()));
 			continue;
 		}
@@ -524,7 +525,7 @@ bool read_animation(std::string_view contents, animation& result) {
 		auto const read_rotation = [&]() { return packed ? file.packed_rotation() : file.rotation(); };
 		size_t const rotation_size = (packed ? 8 : 16) + sizeof(float);
 
-		auto const track_count = file.get<uint32_t>();
+		auto const track_count = is_track ? 1u : file.get<uint32_t>();
 		for(uint32_t i = 0; i < track_count && !file.failed; ++i) {
 			auto& track = result.tracks.emplace_back();
 			track.rotation = read_rotation();
@@ -538,7 +539,8 @@ bool read_animation(std::string_view contents, animation& result) {
 			auto const rotation_count = file.get<uint32_t>();
 			auto const scale_count = file.get<uint32_t>();
 			auto const scale_rotation_count = file.get<uint32_t>();
-			file.skip(sizeof(float));
+			if(!is_track)
+				file.skip(sizeof(float));
 			track.node = file.text();
 
 			auto const size = (size_t(position_count) + size_t(scale_count)) * sizeof(vector_key)

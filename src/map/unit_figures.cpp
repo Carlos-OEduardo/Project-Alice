@@ -115,7 +115,6 @@ struct loaded_model {
 		part_kind kind = part_kind::solid;
 		uint32_t first_index = 0;
 		uint32_t index_count = 0;
-		uint32_t vertex_count = 0;
 		int32_t picture = -1;
 		int32_t details = -1;
 	};
@@ -138,7 +137,7 @@ struct piece {
 struct costume {
 	std::vector<piece> pieces;
 	int32_t body = -1;
-	int32_t gun = -1;
+	float room_ahead = 0.0f;
 	bool at_sea = false;
 	bool complete = false; // everything has been read
 };
@@ -296,19 +295,27 @@ struct figure_painter::implementation {
 		std::string const version = late_uniform ? "2" : "1";
 		std::string const usual = at_sea ? "Frigate" : "Infantry"; // for units that nobody made a model for
 
-		std::vector<std::string> names;
-		for(auto const& kind : { sprite, usual }) {
+		std::string body;
+		std::string kind;
+		for(auto const& other : { sprite, usual }) {
+			if(!body.empty())
+				break;
+			kind = other;
+			std::vector<std::string> names;
 			for(auto const& country : { culture, std::string("Generic") }) {
 				if(late_uniform)
 					names.push_back(country + kind + "2");
 				names.push_back(country + kind);
 			}
+			body = first_of(names);
 		}
-		auto const body = first_of(names);
 		if(body.empty())
 			return result;
+		bool const has_mount = found != units.end() && !found->mount.empty();
+		// the longest ships, a horse, a man with his gun, a tank
+		result.room_ahead = at_sea ? 11.0f : has_mount ? 6.5f : unit_files::same_text(kind, usual) ? 3.5f : 8.0f;
 
-		if(found != units.end() && !found->mount.empty())
+		if(has_mount)
 			result.body = add_piece(result, found->mount, -1, std::string{});
 		if(result.body >= 0)
 			result.body = add_piece(result, body, result.body, found->mount_node);
@@ -321,7 +328,7 @@ struct figure_painter::implementation {
 			auto const gun = first_of({ culture + "Gun" + version, culture + "Gun1", "GenericGun1" });
 			auto const helmet = first_of({ culture + "Helmet" + version, short_culture + "Helmet" + version, culture + "Helmet" + version + "1",
 				culture + "Helmet1", short_culture + "Helmet1" });
-			result.gun = add_piece(result, gun, result.body, "GunNode");
+			add_piece(result, gun, result.body, "GunNode");
 			add_piece(result, helmet, result.body, "HelmetNode");
 		}
 		add_piece(result, found != units.end() && found->floating_flag ? "FlagFloating" : "Flag", -1, std::string{});
@@ -381,12 +388,12 @@ struct figure_painter::implementation {
 		if(!files.read(m.path, contents) || !unit_files::read_model(contents, m.data) || m.data.bones.size() > max_bones)
 			return true;
 
+		bool const has_skin = std::any_of(m.data.parts.begin(), m.data.parts.end(), [](unit_files::model_part const& part) { return part.node < 0; });
 		for(auto const& part : m.data.parts) {
 			auto const& material = m.data.materials[part.material];
 			loaded_model::part p;
 			p.first_index = part.first_index;
 			p.index_count = part.index_count;
-			p.vertex_count = part.vertex_count;
 			if(unit_files::same_text(material.name, "Flag"))
 				p.kind = part_kind::flag;
 			else if(unit_files::same_text(material.name, "Shadow"))
@@ -395,6 +402,9 @@ struct figure_painter::implementation {
 				p.kind = part_kind::smoke;
 			else if(unit_files::same_text(material.name, "TexAnim"))
 				p.kind = part_kind::track;
+			// some soldiers come with a second helmet or gun that nothing holds, and that would stay behind when they move
+			if(p.kind == part_kind::solid && has_skin && part.node >= 0 && m.data.nodes[part.node].parent < 0)
+				continue;
 			if(p.kind != part_kind::flag) // the flags come from the game
 				p.picture = find_picture(material.diffuse, false);
 			if(p.kind == part_kind::solid || p.kind == part_kind::track)
@@ -560,11 +570,6 @@ struct figure_painter::implementation {
 		glUniform3fv(second_color_uniform, 1, f.second_color.data());
 		glUniform4f(lowest_uniform, 0.0f, std::cos(tilt), std::sin(tilt), c.at_sea ? 0.0f : -reach);
 
-		// the body of one kind of soldier already has a gun, which does not follow the hands
-		loaded_model::part const* spare_gun = nullptr;
-		if(c.gun >= 0 && piece_nodes[c.gun] && !models[c.pieces[c.gun].model].parts.empty())
-			spare_gun = &models[c.pieces[c.gun].model].parts[0];
-
 		for(int32_t pass = 0; pass < 3; ++pass) { // shadows, then what is solid, then smoke
 			for(size_t i = 0; i < c.pieces.size(); ++i) {
 				if(!piece_nodes[i])
@@ -586,8 +591,6 @@ struct figure_painter::implementation {
 				for(auto const& part : m.parts) {
 					if(pass_of(part.kind) != pass)
 						continue;
-					if(int32_t(i) == c.body && spare_gun && part.vertex_count == spare_gun->vertex_count && part.index_count == spare_gun->index_count)
-						continue;
 					auto const texture = part.kind == part_kind::flag ? f.flag : part.picture >= 0 ? pictures[part.picture].texture : 0;
 					if(!texture)
 						continue;
@@ -608,6 +611,14 @@ struct figure_painter::implementation {
 
 figure_painter::figure_painter() : impl(std::make_unique<implementation>()) { }
 figure_painter::~figure_painter() = default;
+
+void figure_painter::read_definitions(figure_files& files) {
+	impl->read_definitions(files);
+}
+
+float figure_painter::room_ahead(int32_t costume) const {
+	return costume >= 0 && size_t(costume) < impl->costumes.size() ? impl->costumes[costume].room_ahead : 0.0f;
+}
 
 int32_t figure_painter::find_costume(figure_files& files, std::string_view unit, std::string_view culture, bool late_uniform, bool at_sea) {
 	auto const key = lower_case(unit) + '|' + lower_case(culture) + (late_uniform ? "|2" : "|1");

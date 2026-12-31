@@ -45,8 +45,13 @@ public:
 	figure_painter(figure_painter const&) = delete;
 	figure_painter& operator=(figure_painter const&) = delete;
 
+	// Reads the lists of what there is, which takes a moment the first time. Finding a costume does it too.
+	void read_definitions(figure_files& files);
+
 	// What a unit of a given type looks like in a country with a given graphical culture; -1 when there is nothing to show for it.
 	int32_t find_costume(figure_files& files, std::string_view unit, std::string_view culture, bool late_uniform, bool at_sea);
+	// the room that a costume needs between its feet and an enemy, in the units of the model
+	float room_ahead(int32_t costume) const;
 
 	// The files are read as they become necessary, a few at a time: a figure appears when all that it needs is there. The figures that come first
 	// are behind the ones that come later. False when something is still missing.
