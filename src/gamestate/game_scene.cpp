@@ -272,6 +272,18 @@ void on_lbutton_up_map(sys::state& state, int32_t x, int32_t y, sys::key_modifie
 	state.map_state.on_lbutton_up(state, x, y, state.x_size, state.y_size, mod);
 }
 
+bool selected_units_are_all_in(sys::state& state, dcon::province_id place) {
+	for(auto a : state.selected_armies) {
+		if(state.world.army_get_location_from_army_location(a) != place)
+			return false;
+	}
+	for(auto n : state.selected_navies) {
+		if(state.world.navy_get_location_from_navy_location(n) != place)
+			return false;
+	}
+	return true;
+}
+
 void handle_rbutton_down_map_interaction(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mod) {
 	auto current_view = get_view(state);
 	auto mouse_pos = glm::vec2(x, y);
@@ -286,11 +298,14 @@ void handle_rbutton_down_map_interaction(sys::state& state, int32_t x, int32_t y
 	if(0 <= idx && size_t(idx) < state.map_state.map_data.province_id_map.size()) {
 		sound::play_interface_sound(state, sound::get_random_province_select_sound(state), get_effects_volume(state));
 		auto id = province::from_map_id(state.map_state.map_data.province_id_map[idx]);
-		// a click on the counter of some units is an order to go to them, even if the counter is over the border of another province
-		if(auto const counter = ui::retrieve<ui::unit_counter_province>(state, state.ui_state.under_mouse); counter.id)
+		bool const with_units = state.selected_armies.size() > 0 || state.selected_navies.size() > 0;
+		// a click on some units or on their counter is an order to go to them, even if they cover the border of another province; but the units that get
+		// the order do not hide what is behind them
+		if(auto const counter = ui::retrieve<ui::unit_counter_province>(state, state.ui_state.under_mouse);
+				counter.id && !(with_units && selected_units_are_all_in(state, counter.id)))
 			id = counter.id;
 
-		if(state.selected_armies.size() > 0 || state.selected_navies.size() > 0) {
+		if(with_units) {
 			state.current_scene.rbutton_selected_units(state, state.local_player_nation, id, mod);
 		} else {
 			state.current_scene.rbutton_province(state, state.local_player_nation, id, mod);
@@ -936,16 +951,35 @@ ui::mouse_probe recalculate_mouse_probe_units_details(sys::state& state, ui::mou
 	);
 }
 
+// The soldiers and ships of the 3D units do the same as the counters at their feet
+ui::mouse_probe probe_unit_figures(sys::state& state) {
+	ui::mouse_probe result{ nullptr, ui::xy_pair{ 0, 0 } };
+	auto const middle = glm::vec2{ float(state.x_size), float(state.y_size) } * 0.5f;
+	auto const from_middle = glm::vec2{ float(state.mouse_x_position) - middle.x, middle.y - float(state.mouse_y_position) };
+	auto const place = state.map_state.map_data.unit_figures.find_units(from_middle / middle.y);
+	if(!place)
+		return result;
+
+	for(int32_t i = 0; auto const counter = state.ui_state.units_root->get_child_by_index(state, i); ++i) {
+		if(ui::retrieve<ui::unit_counter_province>(state, counter).id == place) {
+			result.under_mouse = ui::retrieve<ui::unit_counter_button>(state, counter).button;
+			break;
+		}
+	}
+	return result;
+}
+
 ui::mouse_probe recalculate_mouse_probe_units(sys::state& state, ui::mouse_probe mouse_probe, ui::mouse_probe tooltip_probe) {
 	float scaled_mouse_x = state.mouse_x_position / state.user_settings.ui_scale;
 	float scaled_mouse_y = state.mouse_y_position / state.user_settings.ui_scale;
 
-	return state.ui_state.units_root->impl_probe_mouse(
+	auto const result = state.ui_state.units_root->impl_probe_mouse(
 			state,
 			int32_t(scaled_mouse_x),
 			int32_t(scaled_mouse_y),
 			ui::mouse_probe_type::click
 	);
+	return result.under_mouse ? result : probe_unit_figures(state);
 }
 
 ui::mouse_probe recalculate_mouse_probe_units_and_details(sys::state& state, ui::mouse_probe mouse_probe, ui::mouse_probe tooltip_probe) {
@@ -962,6 +996,9 @@ ui::mouse_probe recalculate_mouse_probe_units_and_details(sys::state& state, ui:
 
 ui::mouse_probe recalculate_mouse_probe_basic(sys::state& state, ui::mouse_probe mouse_probe, ui::mouse_probe tooltip_probe) {
 	if(!state.ui_state.units_root || state.ui_state.ctrl_held_down) {
+		return mouse_probe;
+	}
+	if(state.drag_selecting) { // nothing would be selected if there were something under the mouse at the end
 		return mouse_probe;
 	}
 	if(state.map_state.active_map_mode == map_mode::mode::rgo_output
@@ -1008,6 +1045,9 @@ ui::mouse_probe recalculate_tooltip_probe_units_and_details(sys::state& state, u
 			int32_t(scaled_mouse_x),
 			int32_t(scaled_mouse_y),
 			ui::mouse_probe_type::tooltip);
+	}
+	if(!tooltip_probe.under_mouse) {
+		tooltip_probe = probe_unit_figures(state);
 	}
 
 	return tooltip_probe;
