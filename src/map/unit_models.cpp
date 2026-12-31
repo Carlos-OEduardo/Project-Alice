@@ -78,6 +78,14 @@ struct candidate {
 	float rank = -1.0f;
 };
 
+// what the mouse can find
+struct drawn_unit {
+	dcon::province_id place;
+	glm::vec2 feet{ 0.0f, 0.0f }; // on the screen
+	float size = 0.0f; // of one unit of length of the model on the screen
+	bool at_sea = false;
+};
+
 // how the soldiers of a country are dressed
 struct country_look {
 	std::string culture;
@@ -92,6 +100,7 @@ struct unit_models::implementation {
 	std::vector<shown_unit> units;
 	std::vector<figure> figures;
 	std::vector<ground_ring> rings;
+	std::vector<drawn_unit> drawn;
 	std::vector<float> strengths; // of each type of unit in an army
 
 	bool country_lists_read = false;
@@ -284,6 +293,8 @@ void unit_models::update(sys::state& state) {
 }
 
 void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, float time) {
+	impl->drawn.clear();
+
 	// the counters are not there either in these cases
 	auto const mode = state.map_state.active_map_mode;
 	if(!state.current_scene.game_in_progress || state.ui_state.ctrl_held_down || mode == map_mode::mode::rgo_output || mode == map_mode::mode::infrastructure
@@ -385,11 +396,27 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 			if(ahead != on_ground)
 				f.turn = std::atan2(on_ground.x - ahead.x, ahead.y - on_ground.y);
 		}
+
+		auto const depth = 1.0f + tilt.y * f.y;
+		impl->drawn.push_back(drawn_unit{ unit.place, glm::vec2{ f.x, tilt.x * f.y } / depth, size / depth, at_sea });
 	}
 
 	// the ones that are further south are in front
 	std::stable_sort(figures.begin(), figures.end(), [](figure const& a, figure const& b) { return a.y > b.y; });
 	impl->painter.draw(files, camera, rings, figures, time, state.user_settings.gamma);
+}
+
+dcon::province_id unit_models::find_units(glm::vec2 place) const {
+	drawn_unit const* found = nullptr;
+	for(auto const& unit : impl->drawn) {
+		// close to what is seen of a soldier, or of a ship that can have any direction
+		auto const from_feet = (place - unit.feet) / unit.size;
+		bool const is_there = unit.at_sea ? std::abs(from_feet.x) < 6.0f && from_feet.y > -4.0f && from_feet.y < 9.0f
+																			: std::abs(from_feet.x) < 2.0f && from_feet.y > -0.5f && from_feet.y < 7.5f;
+		if(is_there && (!found || unit.feet.y < found->feet.y))
+			found = &unit;
+	}
+	return found ? found->place : dcon::province_id{};
 }
 
 } // namespace map

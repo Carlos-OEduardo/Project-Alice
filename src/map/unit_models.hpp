@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <glm/vec2.hpp>
+#include "dcon_generated.hpp"
 
 namespace sys {
 struct state;
@@ -23,6 +24,9 @@ public:
 	// To be called when the state of the game has changed, for the soldiers and ships. Everything that is needed to draw them is remembered.
 	void update(sys::state& state);
 	void render(sys::state& state, glm::vec2 screen_size, float zoom, float time);
+	// The province of the soldiers or ships that were drawn at a place of the screen; of the ones in front when there are several. The place is
+	// measured from the middle of the screen, to the right and up, in halves of its height.
+	dcon::province_id find_units(glm::vec2 place) const;
 
 private:
 	struct implementation;
