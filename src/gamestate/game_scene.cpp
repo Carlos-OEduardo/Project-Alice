@@ -286,6 +286,9 @@ void handle_rbutton_down_map_interaction(sys::state& state, int32_t x, int32_t y
 	if(0 <= idx && size_t(idx) < state.map_state.map_data.province_id_map.size()) {
 		sound::play_interface_sound(state, sound::get_random_province_select_sound(state), get_effects_volume(state));
 		auto id = province::from_map_id(state.map_state.map_data.province_id_map[idx]);
+		// a click on the counter of some units is an order to go to them, even if the counter is over the border of another province
+		if(auto const counter = ui::retrieve<ui::unit_counter_province>(state, state.ui_state.under_mouse); counter.id)
+			id = counter.id;
 
 		if(state.selected_armies.size() > 0 || state.selected_navies.size() > 0) {
 			state.current_scene.rbutton_selected_units(state, state.local_player_nation, id, mod);
