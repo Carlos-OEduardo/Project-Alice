@@ -1,9 +1,15 @@
 #include "gui_effect_tooltips.hpp"
+#include <algorithm>
+#include <iterator>
+#include <string>
+#include <vector>
 #include "dcon_generated.hpp"
+#include "demographics.hpp"
 #include "gui_event.hpp"
 #include "gui_modifier_tooltips.hpp"
 #include "gui_trigger_tooltips.hpp"
 #include "prng.hpp"
+#include "province_templates.hpp"
 #include "script_constants.hpp"
 #include "effects.hpp"
 #include "system_state.hpp"
@@ -20,39 +26,195 @@ inline constexpr int32_t indentation_amount = 15;
 	sys::state &ws, uint16_t const *tval, text::layout_base &layout, int32_t primary_slot, int32_t this_slot, int32_t from_slot,   \
 			uint32_t r_lo, uint32_t r_hi, int32_t indentation
 
-uint32_t internal_make_effect_description(EFFECT_DISPLAY_PARAMS);
+//
+// The words of the effects
+//
 
+struct plain_words {
+	std::string_view key;
+	std::string_view text;
+};
+
+// Some of the texts of the effects read like the commands of a script. These say the same thing in plain words
+inline constexpr plain_words plain_effect_words[] = {
+	{ "add_cb_reversed_months", "$text$ gets a $name$ casus belli against $nation$ until $date$" },
+	{ "add_cb_reversed_no_months", "$text$ gets a $name$ casus belli against $nation$" },
+	{ "add_core_to", "Gets a core on" },
+	{ "add_crime", "New crime: $text$" },
+	{ "add_relative_income", "of its daily income to the treasury" },
+	{ "add_to_treasury", "to the treasury" },
+	{ "add_x_core", "Becomes a $adj$ core" },
+	{ "alice_remove_accepted_culture", "$text$ is no longer an accepted culture" },
+	{ "annex_effect", "Annexes $text$" },
+	{ "assimilate_pop", "Their culture becomes $text$" },
+	{ "assimilate_province", "The culture of all its POPs becomes $text$" },
+	{ "att_call_allies_effect", "Calls its allies to war" },
+	{ "att_truce_with", "Truce with $text$ until $y$" },
+	{ "become_vassal", "Makes $text$ a vassal" },
+	{ "blank_loyalty", "Loyalty to the $text$ party:" },
+	{ "build_factory_in_capital", "$text$ built in the capital state" },
+	{ "change_name_to", "New name: $text$" },
+	{ "change_national_value", "The national value becomes $text$" },
+	{ "change_pname_to", "New name of the $x$ party: $text$" },
+	{ "change_pop_type", "They become $text$" },
+	{ "change_pposition_to", "New position of the $x$ party: $text$" },
+	{ "change_province_controller", "Is occupied by $text$" },
+	{ "change_province_owner", "Is ceded to $text$" },
+	{ "change_rgo_production_to", "Now produces $text$" },
+	{ "change_rpname_to", "New name of the ruling party: $text$" },
+	{ "change_rpposition_to", "New position of the ruling party: $text$" },
+	{ "change_ruling_party", "New ruling party: $text$" },
+	{ "change_state_controller", "Is occupied by $text$" },
+	{ "change_state_name_to", "New name of the state: $text$" },
+	{ "change_state_owner", "Is ceded to $text$" },
+	{ "consciousness", "Consciousness:" },
+	{ "core_return", "$text$ gets its core provinces back" },
+	{ "crisis_temperature_plain", "Crisis temperature:" },
+	{ "declare_war_on", "Declares war on $text$" },
+	{ "diplomatic_influence_with", "Influence over $text$:" },
+	{ "disable_blank", "Loses $text$" },
+	{ "e_annex_null", "Loses all its provinces" },
+	{ "e_kill_leader", "Death of" },
+	{ "enable_blank", "Gets $text$" },
+	{ "enable_canal", "The $name$ opens" },
+	{ "enable_ideology", "The $text$ ideology appears" },
+	{ "enable_invention", "New invention: $text$" },
+	{ "enable_technology", "New technology: $text$" },
+	{ "end_alliance", "The alliance with $text$ ends" },
+	{ "end_war_with", "The war with $text$ ends" },
+	{ "ett_change_pop_terrain_to", "The terrain changes to $text$" },
+	{ "ett_change_province_terrain_to", "The terrain changes to $text$" },
+	{ "event_fires", "Event: $text$" },
+	{ "flashpoint_tension_label", "Flashpoint tension:" },
+	{ "fort_level", "Fort level:" },
+	{ "from_nation", "the other country" },
+	{ "from_nation_culture", "the primary culture of the other country" },
+	{ "get_access_with", "Gets military access to $text$" },
+	{ "hold_election", "An election is held" },
+	{ "infamy", "Infamy:" },
+	{ "leadership_points", "Leadership points:" },
+	{ "life_rating", "Life rating:" },
+	{ "literacy", "Literacy:" },
+	{ "lose_access_with", "Loses military access to $text$" },
+	{ "make_alliance", "Becomes an ally of $text$" },
+	{ "make_province_religion", "The population converts to $text$" },
+	{ "masquerade_as_nation", "Takes the name and the flag of" },
+	{ "militancy", "Militancy:" },
+	{ "military_war_exhaustion", "War exhaustion:" },
+	{ "move_capital_to", "The capital moves to" },
+	{ "move_pop_to", "They move to $text$" },
+	{ "naval_base_level", "Naval base level:" },
+	{ "o_add_modifier", "Its owner gets $text$" },
+	{ "o_add_modifier_until", "Its owner gets $text$ until $date$" },
+	{ "o_add_to_treasury", "to the treasury of its owner" },
+	{ "o_relations_with", "Relations of its owner with $text$:" },
+	{ "of_type", "Rebels: $text$" },
+	{ "owner_primary_culture", "the primary culture of the country" },
+	{ "perform_nationalization", "All foreign investments are nationalized" },
+	{ "player_control_change", "You go on playing as $text$" },
+	{ "plurality", "Plurality:" },
+	{ "pop_savings", "Savings:" },
+	{ "pop_size", "Population:" },
+	{ "prestige", "Prestige:" },
+	{ "province_is_renamed", "is renamed $text$" },
+	{ "railroad_level", "Railroad level:" },
+	{ "relations_with", "Relations with $text$:" },
+	{ "release_as_independent", "$text$ becomes an independent nation" },
+	{ "release_as_vassal", "Releases $text$ as a vassal" },
+	{ "remove_cb", "$text$ loses its $name$ casus belli against $nation$" },
+	{ "remove_cb_reversed", "Loses its $name$ casus belli against $text$" },
+	{ "remove_core_from", "Loses its core on" },
+	{ "remove_crime", "The crime is put down" },
+	{ "remove_econ_reforms", "Loses $value$ economic reforms" },
+	{ "remove_mil_reforms", "Loses $value$ military reforms" },
+	{ "remove_nat_mod", "$text$ ends" },
+	{ "remove_prov_mod", "$text$ ends" },
+	{ "remove_x_core", "Is no longer a $adj$ core" },
+	{ "research_points", "Research points:" },
+	{ "rgo_size", "Size of its farms and mines:" },
+	{ "scaled_ideology", " among the $text$ POPs" },
+	{ "scaled_support", " among the supporters of $text$" },
+	{ "scaled_unemployment", " among the unemployed" },
+	{ "support_for_blank", "Support for $text$:" },
+	{ "this_nation", "this country" },
+	{ "this_nation_culture", "the primary culture of this country" },
+	{ "trigger_every_revolt", "The rebels rise up" },
+	{ "uh_support_for_blank", "$text$ share of the upper house:" },
+	{ "where_culture_is", "Culture: $text$" },
+	{ "where_ideology_is", "Ideology: $text$" },
+	{ "where_religion_is", "Religion: $text$" },
+	{ "years_of_research", "years of research" },
+};
+
+std::string_view find_plain_words(std::string_view key) {
+	for(auto const& w : plain_effect_words) {
+		if(w.key == key)
+			return w.text;
+	}
+	return std::string_view{};
+}
+
+std::string effect_words(sys::state& ws, std::string_view key) {
+	auto const plain = find_plain_words(key);
+	return plain.empty() ? text::produce_simple_string(ws, key) : std::string(plain);
+}
+
+void effect_text(sys::state& ws, text::layout_base& layout, text::layout_box& box, std::string_view key,
+		text::substitution_map const& m = text::substitution_map{}) {
+	if(auto const plain = find_plain_words(key); !plain.empty())
+		text::add_unparsed_text_to_layout_box(ws, layout, box, plain, m);
+	else
+		text::localised_format_box(ws, layout, box, key, m);
+}
+
+// The event that an effect brings about, with the days that it takes when it does not come at once
+void event_text(sys::state& ws, text::layout_base& layout, text::layout_box& box, uint16_t const* tval, text::substitution_map const& m) {
+	effect_text(ws, layout, box, "event_fires", m);
+	if(effect::get_effect_non_scope_payload_size(tval) == 2) {
+		auto const days = int32_t(tval[2]);
+		if(days > 0)
+			text::add_to_layout_box(ws, layout, box, days == 1 ? std::string(" (in 1 day)") : " (in " + std::to_string(days) + " days)");
+	}
+}
+
+// The nation that an effect is applied to, for the texts that also name another one
+void add_target_nation_to_map(text::substitution_map& map, int32_t primary_slot) {
+	if(primary_slot != -1)
+		text::add_to_substitution_map(map, text::variable_type::nation, trigger::to_nation(primary_slot));
+	else
+		text::add_to_substitution_map(map, text::variable_type::nation, std::string_view("them"));
+}
 
 void add_adj_this_to_map(sys::state& ws, text::substitution_map& map, dcon::nation_id n) {
-	static std::string this_nation = text::produce_simple_string(ws, "this_nation");
+	static std::string this_nation = effect_words(ws, "this_nation");
 	if(n)
 		text::add_to_substitution_map(map, text::variable_type::adj, text::get_adjective(ws, n));
 	else
 		text::add_to_substitution_map(map, text::variable_type::adj, std::string_view{ this_nation });
 }
 void add_adj_this_to_map(sys::state& ws, text::substitution_map& map, dcon::province_id p) {
-	static std::string this_nation = text::produce_simple_string(ws, "this_nation");
+	static std::string this_nation = effect_words(ws, "this_nation");
 	if(auto n = ws.world.province_get_nation_from_province_ownership(p); n)
 		text::add_to_substitution_map(map, text::variable_type::adj, text::get_adjective(ws, n));
 	else
 		text::add_to_substitution_map(map, text::variable_type::adj, std::string_view{ this_nation });
 }
 void add_adj_this_to_map(sys::state& ws, text::substitution_map& map, dcon::state_instance_id p) {
-	static std::string this_nation = text::produce_simple_string(ws, "this_nation");
+	static std::string this_nation = effect_words(ws, "this_nation");
 	if(auto n = ws.world.state_instance_get_nation_from_state_ownership(p); n)
 		text::add_to_substitution_map(map, text::variable_type::adj, text::get_adjective(ws, n));
 	else
 		text::add_to_substitution_map(map, text::variable_type::adj, std::string_view{ this_nation });
 }
 void add_adj_this_to_map(sys::state& ws, text::substitution_map& map, dcon::pop_id p) {
-	static std::string this_nation = text::produce_simple_string(ws, "this_nation");
+	static std::string this_nation = effect_words(ws, "this_nation");
 	if(auto n = nations::owner_of_pop(ws, p); n)
 		text::add_to_substitution_map(map, text::variable_type::adj, text::get_adjective(ws, n));
 	else
 		text::add_to_substitution_map(map, text::variable_type::adj, std::string_view{ this_nation });
 }
 void add_adj_from_to_map(sys::state& ws, text::substitution_map& map, dcon::rebel_faction_id p) {
-	static std::string this_nation = text::produce_simple_string(ws, "from_nation");
+	static std::string this_nation = effect_words(ws, "from_nation");
 	auto fp = fatten(ws.world, p);
 	if(auto n = fp.get_defection_target().get_nation_from_identity_holder(); n)
 		text::add_to_substitution_map(map, text::variable_type::adj, text::get_adjective(ws, n));
@@ -60,32 +222,18 @@ void add_adj_from_to_map(sys::state& ws, text::substitution_map& map, dcon::rebe
 		text::add_to_substitution_map(map, text::variable_type::adj, std::string_view{ this_nation });
 }
 void add_adj_from_to_map(sys::state& ws, text::substitution_map& map, dcon::nation_id n) {
-	static std::string this_nation = text::produce_simple_string(ws, "from_nation");
+	static std::string this_nation = effect_words(ws, "from_nation");
 	if(n)
 		text::add_to_substitution_map(map, text::variable_type::adj, text::get_adjective(ws, n));
 	else
 		text::add_to_substitution_map(map, text::variable_type::adj, std::string_view{ this_nation });
 }
 void add_adj_from_to_map(sys::state& ws, text::substitution_map& map, dcon::province_id p) {
-	static std::string this_nation = text::produce_simple_string(ws, "from_nation");
+	static std::string this_nation = effect_words(ws, "from_nation");
 	if(auto n = ws.world.province_get_nation_from_province_ownership(p); n)
 		text::add_to_substitution_map(map, text::variable_type::adj, text::get_adjective(ws, n));
 	else
 		text::add_to_substitution_map(map, text::variable_type::adj, std::string_view{ this_nation });
-}
-
-inline uint32_t display_subeffects(EFFECT_DISPLAY_PARAMS) {
-
-	auto const source_size = 1 + effect::get_effect_scope_payload_size(tval);
-	auto sub_units_start = tval + 2 + effect::effect_scope_data_payload(tval[0]);
-
-	uint32_t i = 0;
-	while(sub_units_start < tval + source_size) {
-		i += internal_make_effect_description(ws, sub_units_start, layout, primary_slot, this_slot, from_slot, r_hi, r_lo + i,
-				indentation);
-		sub_units_start += 1 + effect::get_generic_effect_payload_size(sub_units_start);
-	}
-	return i;
 }
 
 void display_value(int64_t value, bool positive_is_green, sys::state& ws, text::layout_base& layout, text::layout_box& box) {
@@ -172,1332 +320,6 @@ void display_value(text::fp_three_places value, bool positive_is_green, sys::sta
 	text::add_space_to_layout_box(ws, layout, box);
 }
 
-void tag_type_this_nation_effect(int32_t this_slot, sys::state& ws, text::layout_base& layout, text::layout_box& box) {
-	text::add_to_layout_box(ws, layout, box,
-			this_slot != -1 ? text::produce_simple_string(ws, text::get_name(ws, trigger::to_nation(this_slot)))
-											: text::produce_simple_string(ws, "this_nation"));
-}
-void tag_type_this_state_effect(int32_t this_slot, sys::state& ws, text::layout_base& layout, text::layout_box& box) {
-	text::add_to_layout_box(ws, layout, box,
-			this_slot != -1
-					? text::produce_simple_string(ws,
-						text::get_name(ws, ws.world.state_instance_get_nation_from_state_ownership(trigger::to_state(this_slot))))
-					: text::produce_simple_string(ws, "this_nation"));
-}
-void tag_type_this_province_effect(int32_t this_slot, sys::state& ws, text::layout_base& layout, text::layout_box& box) {
-	text::add_to_layout_box(ws, layout, box,
-			this_slot != -1
-					? text::produce_simple_string(ws,
-						text::get_name(ws, ws.world.province_get_nation_from_province_ownership(trigger::to_prov(this_slot))))
-					: text::produce_simple_string(ws, "this_nation"));
-}
-void tag_type_this_pop_effect(int32_t this_slot, sys::state& ws, text::layout_base& layout, text::layout_box& box) {
-	text::add_to_layout_box(ws, layout, box,
-			this_slot != -1
-					? text::produce_simple_string(ws, text::get_name(ws, nations::owner_of_pop(ws, trigger::to_pop(this_slot))))
-					: text::produce_simple_string(ws, "this_nation"));
-}
-void tag_type_from_nation_effect(int32_t this_slot, sys::state& ws, text::layout_base& layout, text::layout_box& box) {
-	text::add_to_layout_box(ws, layout, box,
-			this_slot != -1 ? text::produce_simple_string(ws, text::get_name(ws, trigger::to_nation(this_slot)))
-											: text::produce_simple_string(ws, "from_nation"));
-}
-void tag_type_from_province_effect(int32_t this_slot, sys::state& ws, text::layout_base& layout, text::layout_box& box) {
-	text::add_to_layout_box(ws, layout, box,
-			this_slot != -1
-					? text::produce_simple_string(ws,
-						text::get_name(ws, ws.world.province_get_nation_from_province_ownership(trigger::to_prov(this_slot))))
-					: text::produce_simple_string(ws, "from_nation"));
-}
-
-uint32_t es_generic_scope(EFFECT_DISPLAY_PARAMS) {
-	return display_subeffects(ws, tval, layout, primary_slot, this_slot, from_slot, r_lo, r_hi, indentation);
-}
-
-inline auto random_or_every(uint16_t tval) {
-	return (tval & effect::is_random_scope) != 0 ? "random" : "every";
-}
-
-void show_limit(sys::state& ws, uint16_t const* tval, text::layout_base& layout, int32_t primary_slot, int32_t this_slot, int32_t from_slot,
-		int32_t indentation) {
-	if((tval[0] & effect::scope_has_limit) != 0) {
-		auto limit = trigger::payload(tval[2]).tr_id;
-		auto box = text::open_layout_box(layout, indentation + indentation_amount);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "where"));
-		text::close_layout_box(layout, box);
-		trigger_tooltip::make_trigger_description(ws, layout, ws.trigger_data.data() + ws.trigger_data_indices[limit.index() + 1], primary_slot,
-			this_slot, from_slot, indentation + 2 * indentation_amount, primary_slot != -1, false);
-	}
-}
-
-void show_full_random_tooltip(sys::state& ws, uint16_t tval, std::string_view loc_key, text::layout_base& layout, text::substitution picked, int32_t indentation) {
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, random_or_every(tval)));
-	text::add_space_to_layout_box(ws, layout, box);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, loc_key));
-	text::add_space_to_layout_box(ws, layout, box);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "("));
-	text::add_to_layout_box(ws, layout, box, picked);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, ")"));
-	text::close_layout_box(layout, box);
-}
-void show_short_any_random_tooltip(sys::state& ws, uint16_t tval, std::string_view loc_key, text::layout_base& layout, int32_t indentation) {
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, random_or_every(tval)));
-	text::add_space_to_layout_box(ws, layout, box);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, loc_key));
-	text::close_layout_box(layout, box);
-}
-
-uint32_t es_if_scope(EFFECT_DISPLAY_PARAMS) {
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "et_if"));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, primary_slot, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, primary_slot, this_slot, from_slot, r_lo, r_hi, indentation + 1);
-}
-uint32_t es_else_if_scope(EFFECT_DISPLAY_PARAMS) {
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "et_else_if"));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, primary_slot, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, primary_slot, this_slot, from_slot, r_lo, r_hi, indentation + 1);
-}
-
-uint32_t es_x_neighbor_province_scope(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		if(primary_slot != -1) {
-			auto neighbor_range = ws.world.province_get_province_adjacency(trigger::to_prov(primary_slot));
-
-			std::vector<dcon::province_id> rlist;
-
-			if((tval[0] & effect::scope_has_limit) != 0) {
-				auto limit = trigger::payload(tval[2]).tr_id;
-				for(auto p : neighbor_range) {
-					auto other = p.get_connected_provinces(p.get_connected_provinces(0) == trigger::to_prov(primary_slot) ? 1 : 0);
-					if(other.get_nation_from_province_ownership() && trigger::evaluate(ws, limit, trigger::to_generic(other.id), this_slot, from_slot)) {
-						rlist.push_back(other.id);
-					}
-				}
-			} else {
-				for(auto p : neighbor_range) {
-					auto other = p.get_connected_provinces(p.get_connected_provinces(0) == trigger::to_prov(primary_slot) ? 1 : 0);
-					if(other.get_nation_from_province_ownership()) {
-						rlist.push_back(other.id);
-					}
-				}
-			}
-
-			if(rlist.size() != 0) {
-				auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-				show_full_random_tooltip(ws, tval[0], "neighboring_province", layout, rlist[r], indentation);
-				show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-				return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-			}
-			return 0;
-		}
-	}
-
-	auto box = text::open_layout_box(layout, indentation);
-	show_short_any_random_tooltip(ws, tval[0], "neighboring_province", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-																																	r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-																																	indentation + indentation_amount);
-}
-uint32_t es_x_neighbor_province_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		if(primary_slot != -1) {
-			auto neighbor_range = effect::country_get_province_adjacency(ws, trigger::to_nation(primary_slot));
-
-			std::vector<dcon::province_id> rlist;
-
-			// Apply trigger limit
-			if((tval[0] & effect::scope_has_limit) != 0) {
-				auto limit = trigger::payload(tval[2]).tr_id;
-				for(auto other : neighbor_range) {
-					if(dcon::fatten(ws.world, other).get_nation_from_province_ownership() && trigger::evaluate(ws, limit, trigger::to_generic(other), this_slot, from_slot)) {
-						rlist.push_back(other);
-					}
-				}
-			} else {
-				for(auto other : neighbor_range) {
-					if(dcon::fatten(ws.world, other).get_nation_from_province_ownership()) {
-						rlist.push_back(other);
-					}
-				}
-			}
-
-			if(rlist.size() != 0) {
-				auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-				show_full_random_tooltip(ws, tval[0], "neighboring_province", layout, rlist[r], indentation);
-				show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-				return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-			}
-			return 0;
-		}
-	}
-
-	show_short_any_random_tooltip(ws, tval[0], "neighboring_province", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-																																	r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-																																	indentation + indentation_amount);
-}
-uint32_t es_x_empty_neighbor_province_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		if(primary_slot != -1) {
-			auto neighbor_range = effect::country_get_province_adjacency(ws, trigger::to_nation(primary_slot));
-
-			std::vector<dcon::province_id> rlist;
-
-			// Apply trigger limit
-			if((tval[0] & effect::scope_has_limit) != 0) {
-				auto limit = trigger::payload(tval[2]).tr_id;
-				for(auto other : neighbor_range) {
-					if(!dcon::fatten(ws.world, other).get_nation_from_province_ownership() && trigger::evaluate(ws, limit, trigger::to_generic(other), this_slot, from_slot)) {
-						rlist.push_back(other);
-					}
-				}
-			} else {
-				for(auto other : neighbor_range) {
-					if(!dcon::fatten(ws.world, other).get_nation_from_province_ownership()) {
-						rlist.push_back(other);
-					}
-				}
-			}
-
-			if(rlist.size() != 0) {
-				auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-				show_full_random_tooltip(ws, tval[0], "empty_neighboring_province", layout, rlist[r], indentation);
-				show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-				return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-			}
-			return 0;
-		}
-	}
-
-	show_short_any_random_tooltip(ws, tval[0], "empty_neighboring_province", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-																																	r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-																																	indentation + indentation_amount);
-}
-uint32_t es_x_neighbor_country_scope(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		if(primary_slot != -1) {
-			auto neighbor_range = ws.world.nation_get_nation_adjacency(trigger::to_nation(primary_slot));
-			std::vector<dcon::nation_id> rlist;
-
-			if((tval[0] & effect::scope_has_limit) != 0) {
-				auto limit = trigger::payload(tval[2]).tr_id;
-				for(auto p : neighbor_range) {
-					auto other = p.get_connected_nations(0) == trigger::to_nation(primary_slot) ? p.get_connected_nations(1)
-						: p.get_connected_nations(0);
-					if(trigger::evaluate(ws, limit, trigger::to_generic(other.id), this_slot, from_slot)) {
-						rlist.push_back(other.id);
-					}
-				}
-			} else {
-				for(auto p : neighbor_range) {
-					auto other = p.get_connected_nations(0) == trigger::to_nation(primary_slot) ? p.get_connected_nations(1)
-						: p.get_connected_nations(0);
-					rlist.push_back(other.id);
-				}
-			}
-
-			if(rlist.size() != 0) {
-				auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-				show_full_random_tooltip(ws, tval[0], "neighboring_nation", layout, rlist[r], indentation);
-				show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-				return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-			}
-			return 0;
-		}
-	}
-
-	show_short_any_random_tooltip(ws, tval[0], "neighboring_nation", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_x_country_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		std::vector<dcon::nation_id> rlist;
-		if((tval[0] & effect::scope_has_limit) != 0) {
-			auto limit = trigger::payload(tval[2]).tr_id;
-			for(auto n : ws.world.in_nation) {
-				if(n.get_owned_province_count() != 0 && trigger::evaluate(ws, limit, trigger::to_generic(n.id), this_slot, from_slot))
-					rlist.push_back(n.id);
-			}
-		} else {
-			for(auto n : ws.world.in_nation) {
-				if(n.get_owned_province_count() != 0)
-					rlist.push_back(n.id);
-			}
-		}
-		if(rlist.size() != 0) {
-			auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-			show_full_random_tooltip(ws, tval[0], "nation", layout, rlist[r], indentation);
-			show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-			return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-		}
-		return 0;
-	}
-	show_short_any_random_tooltip(ws, tval[0], "nation", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_x_event_country_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		std::vector<dcon::nation_id> rlist;
-		if((tval[0] & effect::scope_has_limit) != 0) {
-			auto limit = trigger::payload(tval[2]).tr_id;
-			for(auto n : ws.world.in_nation) {
-				if(n != trigger::to_nation(primary_slot) && trigger::evaluate(ws, limit, trigger::to_generic(n.id), this_slot, from_slot))
-					rlist.push_back(n.id);
-			}
-		} else {
-			for(auto n : ws.world.in_nation) {
-				if(n != trigger::to_nation(primary_slot))
-					rlist.push_back(n.id);
-			}
-		}
-		if(rlist.size() != 0) {
-			auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-			show_full_random_tooltip(ws, tval[0], "nation", layout, rlist[r], indentation);
-			show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-			return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1,
-				indentation + indentation_amount);
-		}
-		return 0;
-	}
-	auto box = text::open_layout_box(layout, indentation);
-	show_short_any_random_tooltip(ws, tval[0], "nation", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_x_decision_country_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		std::vector<dcon::nation_id> rlist;
-		if((tval[0] & effect::scope_has_limit) != 0) {
-			auto limit = trigger::payload(tval[2]).tr_id;
-			for(auto n : ws.world.in_nation) {
-				if(n != trigger::to_nation(primary_slot) && n.get_owned_province_count() != 0 && trigger::evaluate(ws, limit, trigger::to_generic(n.id), this_slot, from_slot))
-					rlist.push_back(n.id);
-			}
-		} else {
-			for(auto n : ws.world.in_nation) {
-				if(n != trigger::to_nation(primary_slot) && n.get_owned_province_count() != 0)
-					rlist.push_back(n.id);
-			}
-		}
-		if(rlist.size() != 0) {
-			auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-			show_full_random_tooltip(ws, tval[0], "nation", layout, rlist[r], indentation);
-			show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-			return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1,
-				indentation + indentation_amount);
-		}
-		return 0;
-	}
-	show_short_any_random_tooltip(ws, tval[0], "nation", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_from_bounce_scope(EFFECT_DISPLAY_PARAMS) {
-	//NOTE: The entire point is to bounce FROM, so the repeated primary_slot on from_slot is intentional
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "becomes_from"));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, primary_slot, this_slot, primary_slot, indentation);
-	return display_subeffects(ws, tval, layout, primary_slot, this_slot, primary_slot, r_lo, r_hi + 1, indentation + indentation_amount);
-}
-uint32_t es_this_bounce_scope(EFFECT_DISPLAY_PARAMS) {
-	//See es_from_bounce_scope, similarly here, but for THIS
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "becomes_this"));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, primary_slot, primary_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, primary_slot, primary_slot, from_slot, r_lo, r_hi + 1, indentation + indentation_amount);
-}
-
-uint32_t es_x_country_scope(EFFECT_DISPLAY_PARAMS) {
-	return es_x_country_scope_nation(ws, tval, layout, trigger::to_generic(dcon::nation_id{}), this_slot, from_slot, r_lo, r_hi, indentation);
-}
-uint32_t es_x_event_country_scope(EFFECT_DISPLAY_PARAMS) {
-	return es_x_event_country_scope_nation(ws, tval, layout, trigger::to_generic(dcon::nation_id{}), this_slot, from_slot, r_hi, r_lo, indentation);
-}
-uint32_t es_x_decision_country_scope(EFFECT_DISPLAY_PARAMS) {
-	return es_x_decision_country_scope_nation(ws, tval, layout, trigger::to_generic(dcon::nation_id{}), this_slot, from_slot, r_hi, r_lo, indentation);
-}
-uint32_t es_x_empty_neighbor_province_scope(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		if(primary_slot != -1) {
-			auto neighbor_range = ws.world.province_get_province_adjacency(trigger::to_prov(primary_slot));
-			std::vector<dcon::province_id> rlist;
-
-			if((tval[0] & effect::scope_has_limit) != 0) {
-				auto limit = trigger::payload(tval[2]).tr_id;
-				for(auto p : neighbor_range) {
-					auto other = p.get_connected_provinces(p.get_connected_provinces(0) == trigger::to_prov(primary_slot) ? 1 : 0);
-					if(!other.get_nation_from_province_ownership() &&
-							trigger::evaluate(ws, limit, trigger::to_generic(other.id), this_slot, from_slot)) {
-						rlist.push_back(other.id);
-					}
-				}
-			} else {
-				for(auto p : neighbor_range) {
-					auto other = p.get_connected_provinces(p.get_connected_provinces(0) == trigger::to_prov(primary_slot) ? 1 : 0);
-					if(!other.get_nation_from_province_ownership()) {
-						rlist.push_back(other.id);
-					}
-				}
-			}
-
-			if(rlist.size() != 0) {
-				auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-				show_full_random_tooltip(ws, tval[0], "empty_neighboring_province", layout, rlist[r], indentation);
-				show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-				return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1,
-											 indentation + indentation_amount);
-			}
-			return 0;
-		}
-	}
-
-	show_short_any_random_tooltip(ws, tval[0], "empty_neighboring_province", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-																																	r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-																																	indentation + indentation_amount);
-}
-uint32_t es_x_greater_power_scope(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		std::vector<dcon::nation_id> rlist;
-		if((tval[0] & effect::scope_has_limit) != 0) {
-			auto limit = trigger::payload(tval[2]).tr_id;
-			for(auto& n : ws.great_nations) {
-				if(trigger::evaluate(ws, limit, trigger::to_generic(n.nation), this_slot, from_slot)) {
-					rlist.push_back(n.nation);
-				}
-			}
-		} else {
-			for(auto& n : ws.great_nations) {
-				rlist.push_back(n.nation);
-			}
-		}
-
-		if(rlist.size() != 0) {
-			auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-			show_full_random_tooltip(ws, tval[0], "great_power", layout, rlist[r], indentation);
-			show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-			return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1,
-										 indentation + indentation_amount);
-		}
-		return 0;
-	}
-
-	show_short_any_random_tooltip(ws, tval[0], "great_power", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_poor_strata_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "poor_strata_pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_poor_strata_scope_state(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "poor_strata_pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_poor_strata_scope_province(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "poor_strata_pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_middle_strata_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "middle_strata_pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_middle_strata_scope_state(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "middle_strata_pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_middle_strata_scope_province(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "middle_strata_pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_rich_strata_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, random_or_every(tval[0])));
-	text::add_space_to_layout_box(ws, layout, box);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "rich_strata_pop"));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_rich_strata_scope_state(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "rich_strata_pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_rich_strata_scope_province(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "rich_strata_pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_x_pop_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_x_pop_scope_state(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_x_pop_scope_province(EFFECT_DISPLAY_PARAMS) {
-	show_short_any_random_tooltip(ws, tval[0], "pop", layout, indentation);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_x_owned_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		if(primary_slot != -1) {
-			std::vector<dcon::province_id> rlist;
-
-			if((tval[0] & effect::scope_has_limit) != 0) {
-				auto limit = trigger::payload(tval[2]).tr_id;
-				for(auto p : ws.world.nation_get_province_ownership(trigger::to_nation(primary_slot))) {
-					if(trigger::evaluate(ws, limit, trigger::to_generic(p.get_province().id), this_slot, from_slot)) {
-						rlist.push_back(p.get_province().id);
-					}
-				}
-			} else {
-				for(auto p : ws.world.nation_get_province_ownership(trigger::to_nation(primary_slot))) {
-					rlist.push_back(p.get_province().id);
-				}
-			}
-
-			if(rlist.size() != 0) {
-				auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-				auto box = text::open_layout_box(layout, indentation);
-				text::add_to_layout_box(ws, layout, box, rlist[r]);
-				text::close_layout_box(layout, box);
-
-				show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-				return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-			}
-			return 0;
-		}
-	}
-
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, random_or_every(tval[0])));
-	text::add_space_to_layout_box(ws, layout, box);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "owned_province"));
-	text::add_space_to_layout_box(ws, layout, box);
-	if(primary_slot != -1)
-		text::add_to_layout_box(ws, layout, box, trigger::to_nation(primary_slot));
-	else
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "singular_nation"));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo,
-		r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0),
-		indentation + indentation_amount);
-}
-uint32_t es_x_owned_scope_state(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		if(primary_slot != -1) {
-			std::vector<dcon::province_id> rlist;
-
-			if((tval[0] & effect::scope_has_limit) != 0) {
-				auto limit = trigger::payload(tval[2]).tr_id;
-				auto d = ws.world.state_instance_get_definition(trigger::to_state(primary_slot));
-				auto o = ws.world.state_instance_get_nation_from_state_ownership(trigger::to_state(primary_slot));
-				for(auto p : ws.world.state_definition_get_abstract_state_membership(d)) {
-					if(p.get_province().get_nation_from_province_ownership() == o) {
-						if(trigger::evaluate(ws, limit, trigger::to_generic(p.get_province().id), this_slot, from_slot)) {
-							rlist.push_back(p.get_province().id);
-						}
-					}
-				}
-			} else {
-				auto d = ws.world.state_instance_get_definition(trigger::to_state(primary_slot));
-				auto o = ws.world.state_instance_get_nation_from_state_ownership(trigger::to_state(primary_slot));
-				for(auto p : ws.world.state_definition_get_abstract_state_membership(d)) {
-					if(p.get_province().get_nation_from_province_ownership() == o) {
-						rlist.push_back(p.get_province().id);
-					}
-				}
-			}
-
-			if(rlist.size() != 0) {
-				auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-				auto box = text::open_layout_box(layout, indentation);
-				text::add_to_layout_box(ws, layout, box, rlist[r]);
-				text::close_layout_box(layout, box);
-
-				show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-				return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-			}
-			return 0;
-		}
-	}
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, random_or_every(tval[0])));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "owned_province"));
-		text::add_space_to_layout_box(ws, layout, box);
-		if(primary_slot != -1)
-			text::add_to_layout_box(ws, layout, box, trigger::to_state(primary_slot));
-		else
-			text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "singular_state"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo, r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0), indentation + indentation_amount);
-}
-uint32_t es_x_core_scope(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		if(primary_slot != -1) {
-			auto tag = ws.world.nation_get_identity_from_identity_holder(trigger::to_nation(primary_slot));
-			auto cores_range = ws.world.national_identity_get_core(tag);
-
-			std::vector<dcon::province_id> rlist;
-
-			if((tval[0] & effect::scope_has_limit) != 0) {
-				auto limit = trigger::payload(tval[2]).tr_id;
-				for(auto p : cores_range) {
-					if(trigger::evaluate(ws, limit, trigger::to_generic(p.get_province().id), this_slot, from_slot))
-						rlist.push_back(p.get_province().id);
-				}
-			} else {
-				for(auto p : cores_range) {
-					rlist.push_back(p.get_province().id);
-				}
-			}
-
-			if(rlist.size() != 0) {
-				auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-				auto box = text::open_layout_box(layout, indentation);
-				text::add_to_layout_box(ws, layout, box, rlist[r]);
-				text::close_layout_box(layout, box);
-
-				show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-				return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-			}
-			return 0;
-		}
-	}
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, random_or_every(tval[0])));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "core_of"));
-		text::add_space_to_layout_box(ws, layout, box);
-		if(primary_slot != -1)
-			text::add_to_layout_box(ws, layout, box, trigger::to_nation(primary_slot));
-		else
-			text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "singular_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo, r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0), indentation + indentation_amount);
-}
-uint32_t es_x_core_scope_province(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		if(primary_slot != -1) {
-			auto prov = trigger::to_prov(primary_slot);
-			auto cores_range = ws.world.province_get_core(prov);
-
-			std::vector<dcon::nation_id> rlist;
-
-			if((tval[0] & effect::scope_has_limit) != 0) {
-				auto limit = trigger::payload(tval[2]).tr_id;
-				for(auto p : cores_range) {
-					auto h = p.get_identity().get_nation_from_identity_holder();
-					if(h && trigger::evaluate(ws, limit, trigger::to_generic(h.id), this_slot, from_slot))
-						rlist.push_back(h.id);
-				}
-			} else {
-				for(auto p : cores_range) {
-					auto h = p.get_identity().get_nation_from_identity_holder();
-					if(h)
-						rlist.push_back(h.id);
-				}
-			}
-
-			if(rlist.size() != 0) {
-				auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-				auto box = text::open_layout_box(layout, indentation);
-				text::add_to_layout_box(ws, layout, box, rlist[r]);
-				text::close_layout_box(layout, box);
-
-				show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-				return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-			}
-			return 0;
-		}
-	}
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, random_or_every(tval[0])));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "core_in"));
-		text::add_space_to_layout_box(ws, layout, box);
-		if(primary_slot != -1)
-			text::add_to_layout_box(ws, layout, box, trigger::to_prov(primary_slot));
-		else
-			text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "singular_province"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo, r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0), indentation + indentation_amount);
-}
-uint32_t es_x_substate_scope(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		std::vector<dcon::nation_id> rlist;
-
-		if((tval[0] & effect::scope_has_limit) != 0) {
-			auto limit = trigger::payload(tval[2]).tr_id;
-			for(auto si : ws.world.nation_get_overlord_as_ruler(trigger::to_nation(primary_slot))) {
-				if(si.get_subject().get_is_substate() && trigger::evaluate(ws, limit, trigger::to_generic(si.get_subject().id), this_slot, from_slot))
-					rlist.push_back(si.get_subject().id);
-			}
-		} else {
-			for(auto si : ws.world.nation_get_overlord_as_ruler(trigger::to_nation(primary_slot))) {
-				if(si.get_subject().get_is_substate())
-					rlist.push_back(si.get_subject().id);
-			}
-		}
-		if(rlist.size() != 0) {
-			auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-			auto box = text::open_layout_box(layout, indentation);
-			text::add_to_layout_box(ws, layout, box, rlist[r]);
-			text::close_layout_box(layout, box);
-
-			show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-			return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-		}
-		return 0;
-	}
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, random_or_every(tval[0])));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "substate_of"));
-		text::add_space_to_layout_box(ws, layout, box);
-		if(primary_slot != -1)
-			text::add_to_layout_box(ws, layout, box, trigger::to_nation(primary_slot));
-		else
-			text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "singular_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo, r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0), indentation + indentation_amount);
-
-}
-uint32_t es_x_state_scope(EFFECT_DISPLAY_PARAMS) {
-	if((tval[0] & effect::is_random_scope) != 0) {
-		if(primary_slot != -1) {
-			std::vector<dcon::state_instance_id> rlist;
-
-			if((tval[0] & effect::scope_has_limit) != 0) {
-				auto limit = trigger::payload(tval[2]).tr_id;
-				for(auto si : ws.world.nation_get_state_ownership(trigger::to_nation(primary_slot))) {
-					if(trigger::evaluate(ws, limit, trigger::to_generic(si.get_state().id), this_slot, from_slot))
-						rlist.push_back(si.get_state().id);
-				}
-			} else {
-				for(auto si : ws.world.nation_get_state_ownership(trigger::to_nation(primary_slot))) {
-					rlist.push_back(si.get_state().id);
-				}
-			}
-
-			if(rlist.size() != 0) {
-				auto r = rng::get_random(ws, r_hi, r_lo) % rlist.size();
-
-				auto box = text::open_layout_box(layout, indentation);
-				text::add_to_layout_box(ws, layout, box, rlist[r]);
-				text::close_layout_box(layout, box);
-
-				show_limit(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, indentation);
-				return 1 + display_subeffects(ws, tval, layout, trigger::to_generic(rlist[r]), this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-			}
-			return 0;
-		}
-	}
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, random_or_every(tval[0])));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "state_of"));
-		text::add_space_to_layout_box(ws, layout, box);
-		if(primary_slot != -1)
-			text::add_to_layout_box(ws, layout, box, trigger::to_nation(primary_slot));
-		else
-			text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "singular_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0) + display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_lo, r_hi + ((tval[0] & effect::is_random_scope) != 0 ? 1 : 0), indentation + indentation_amount);
-}
-uint32_t es_random_list_scope(EFFECT_DISPLAY_PARAMS) {
-
-	auto const source_size = 1 + effect::get_effect_scope_payload_size(tval);
-	auto chances_total = tval[2];
-
-	auto sub_units_start = tval + 3; // [code] + [payload size] + [chances total] + [first sub effect chance]
-
-	auto r = int32_t(rng::get_random(ws, r_hi, r_lo) % chances_total);
-	uint32_t rval = 0;
-	bool found_res = false;
-
-	while(sub_units_start < tval + source_size) {
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::fp_percentage{ float(*sub_units_start) / float(chances_total) });
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "chance_of"));
-		text::close_layout_box(layout, box);
-
-		r -= *sub_units_start;
-		auto tresult = 1 + internal_make_effect_description(ws, sub_units_start + 1, layout, primary_slot, this_slot, from_slot, r_hi, r_lo + 1,
-				indentation + indentation_amount);
-		if(r < 0 && !found_res) {
-			found_res = true;
-			rval = tresult;
-		}
-		sub_units_start += 2 + effect::get_generic_effect_payload_size(sub_units_start + 1); // each member preceded by uint16_t
-	}
-	return rval;
-}
-uint32_t es_random_scope(EFFECT_DISPLAY_PARAMS) {
-	auto chance = tval[2];
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::fp_percentage{ float(chance) / 100.f });
-	text::add_space_to_layout_box(ws, layout, box);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "chance_of"));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return 1 + display_subeffects(ws, tval, layout, primary_slot, this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-}
-uint32_t es_random_by_modifier_scope(EFFECT_DISPLAY_PARAMS) {
-	auto mod_k = dcon::value_modifier_key{ dcon::value_modifier_key::value_base_t(tval[2]) };
-	if(primary_slot != -1) {
-		auto chance = trigger::evaluate_multiplicative_modifier(ws, mod_k, primary_slot, this_slot, from_slot);
-		assert(chance >= 0.f);
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::fp_percentage{ float(chance) / 100.f });
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "chance_of"));
-		text::close_layout_box(layout, box);
-	}
-	ui::multiplicative_value_modifier_description(ws, layout, mod_k, primary_slot, this_slot, from_slot);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return 1 + display_subeffects(ws, tval, layout, primary_slot, this_slot, from_slot, r_hi, r_lo + 1, indentation + indentation_amount);
-}
-uint32_t es_owner_scope_state(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "owner_of"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box,
-				primary_slot != -1 ? text::get_dynamic_state_name(ws, trigger::to_state(primary_slot))
-													 : text::produce_simple_string(ws, "singular_state"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout,
-			primary_slot != -1
-					? trigger::to_generic(ws.world.state_instance_get_nation_from_state_ownership(trigger::to_state(primary_slot)))
-					: -1,
-			this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_owner_scope_province(EFFECT_DISPLAY_PARAMS) {
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "owner_of"));
-	text::add_space_to_layout_box(ws, layout, box);
-	text::add_to_layout_box(ws, layout, box, primary_slot != -1 ? text::produce_simple_string(ws, ws.world.province_get_name(trigger::to_prov(primary_slot))) : text::produce_simple_string(ws, "singular_province"));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout,
-			primary_slot != -1
-					? trigger::to_generic(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot)))
-					: -1,
-			this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_controller_scope(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "controller_of"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box,
-				primary_slot != -1 ? text::produce_simple_string(ws, ws.world.province_get_name(trigger::to_prov(primary_slot)))
-													 : text::produce_simple_string(ws, "singular_province"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout,
-			primary_slot != -1 ? trigger::to_generic(ws.world.province_get_nation_from_province_control(trigger::to_prov(primary_slot)))
-												 : -1,
-			this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_location_scope(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "location_of_pop"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout,
-			primary_slot != -1 ? trigger::to_generic(ws.world.pop_get_province_from_pop_location(trigger::to_pop(primary_slot))) : -1,
-			this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_country_scope_pop(EFFECT_DISPLAY_PARAMS) {
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "nation_of_pop"));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout,
-			primary_slot != -1 ? trigger::to_generic(nations::owner_of_pop(ws, trigger::to_pop(primary_slot))) : -1, this_slot,
-			from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_country_scope_state(EFFECT_DISPLAY_PARAMS) {
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "owner_of"));
-	text::add_space_to_layout_box(ws, layout, box);
-	text::add_to_layout_box(ws, layout, box,
-			primary_slot != -1 ? text::get_dynamic_state_name(ws, trigger::to_state(primary_slot))
-													: text::produce_simple_string(ws, "singular_state"));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout,
-			primary_slot != -1
-					? trigger::to_generic(ws.world.state_instance_get_nation_from_state_ownership(trigger::to_state(primary_slot)))
-					: -1,
-			this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_capital_scope(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "capital_of"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box,
-				primary_slot != -1 ? text::produce_simple_string(ws, text::get_name(ws, trigger::to_nation(primary_slot)))
-													 : text::produce_simple_string(ws, "singular_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout,
-			primary_slot != -1 ? trigger::to_generic(ws.world.nation_get_capital(trigger::to_nation(primary_slot))) : -1, this_slot,
-			from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_capital_scope_province(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "capital_of"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box,
-				primary_slot != -1 ? text::produce_simple_string(ws, text::get_name(ws, ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot))))
-													 : text::produce_simple_string(ws, "singular_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout,
-			primary_slot != -1 ? trigger::to_generic(ws.world.nation_get_capital(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot)))) : -1, this_slot,
-			from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_this_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box,
-				this_slot != -1 ? text::produce_simple_string(ws, text::get_name(ws, trigger::to_nation(this_slot)))
-												: text::produce_simple_string(ws, "this_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, this_slot, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_this_scope_state(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box,
-				this_slot != -1 ? text::get_dynamic_state_name(ws, trigger::to_state(this_slot))
-												: text::produce_simple_string(ws, "this_state"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, this_slot, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_this_scope_province(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box,
-				this_slot != -1 ? text::produce_simple_string(ws, ws.world.province_get_name(trigger::to_prov(this_slot)))
-												: text::produce_simple_string(ws, "this_province"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, this_slot, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_this_scope_pop(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "this_pop"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, this_slot, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_from_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box,
-				from_slot != -1 ? text::produce_simple_string(ws, text::get_name(ws, trigger::to_nation(from_slot)))
-												: text::produce_simple_string(ws, "from_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, from_slot, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_from_scope_state(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box,
-				from_slot != -1 ? text::get_dynamic_state_name(ws, trigger::to_state(from_slot))
-												: text::produce_simple_string(ws, "from_state"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, from_slot, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_from_scope_province(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box,
-				from_slot != -1 ? text::produce_simple_string(ws, ws.world.province_get_name(trigger::to_prov(from_slot)))
-												: text::produce_simple_string(ws, "from_province"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, from_slot, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_from_scope_pop(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "from_pop"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, from_slot, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_sea_zone_scope(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "adjacent_sea"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	auto sea_zone = primary_slot != -1 ? [&ws](int32_t p_slot) {
-		auto pid = fatten(ws.world, trigger::to_prov(p_slot));
-		for(auto adj : pid.get_province_adjacency()) {
-			if(adj.get_connected_provinces(0).id.index() >= ws.province_definitions.first_sea_province.index()) {
-				return adj.get_connected_provinces(0).id;
-			} else if(adj.get_connected_provinces(1).id.index() >= ws.province_definitions.first_sea_province.index()) {
-				return adj.get_connected_provinces(1).id;
-			}
-		}
-		return dcon::province_id{};
-		}(primary_slot)
-			: dcon::province_id{};
-
-		return display_subeffects(ws, tval, layout, sea_zone ? trigger::to_generic(sea_zone) : -1, this_slot, from_slot, r_hi, r_lo,
-				indentation + indentation_amount);
-}
-uint32_t es_cultural_union_scope(EFFECT_DISPLAY_PARAMS) {
-	auto prim_culture =
-		primary_slot != -1 ? ws.world.nation_get_primary_culture(trigger::to_nation(primary_slot)) : dcon::culture_id{};
-	auto cg = ws.world.culture_get_group_from_culture_group_membership(prim_culture);
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "cultural_union_of"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box,
-				cg ? text::produce_simple_string(ws, ws.world.culture_group_get_name(cg))
-					 : text::produce_simple_string(ws, "singular_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	auto union_tag = ws.world.culture_group_get_identity_from_cultural_union_of(cg);
-	auto group_holder = ws.world.national_identity_get_nation_from_identity_holder(union_tag);
-
-	return display_subeffects(ws, tval, layout, trigger::to_generic(group_holder), this_slot, from_slot, r_hi, r_lo,
-			indentation + indentation_amount);
-}
-uint32_t es_overlord_scope(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "overlord_of"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box,
-				primary_slot != -1 ? text::produce_simple_string(ws, text::get_name(ws, trigger::to_nation(primary_slot)))
-													 : text::produce_simple_string(ws, "singular_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	auto olr = ws.world.nation_get_overlord_as_subject(trigger::to_nation(primary_slot));
-	return display_subeffects(ws, tval, layout, trigger::to_generic(ws.world.overlord_get_ruler(olr)), this_slot, from_slot, r_hi,
-			r_lo, indentation + indentation_amount);
-}
-uint32_t es_sphere_owner_scope(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "sphere_leader_of"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box,
-				primary_slot != -1 ? text::produce_simple_string(ws, text::get_name(ws, trigger::to_nation(primary_slot)))
-													 : text::produce_simple_string(ws, "singular_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return display_subeffects(ws, tval, layout,
-			primary_slot != -1 ? trigger::to_generic(ws.world.nation_get_in_sphere_of((trigger::to_nation(primary_slot)))) : -1,
-			this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_independence_scope(EFFECT_DISPLAY_PARAMS) {
-	auto rtag =
-		from_slot != -1 ? ws.world.rebel_faction_get_defection_target(trigger::to_rebel(from_slot)) : dcon::national_identity_id{};
-	auto r_holder = ws.world.national_identity_get_nation_from_identity_holder(rtag);
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "reb_independence_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return display_subeffects(ws, tval, layout, r_holder ? trigger::to_generic(r_holder) : -1, this_slot, from_slot, r_hi, r_lo,
-			indentation + indentation_amount);
-}
-uint32_t es_flashpoint_tag_scope(EFFECT_DISPLAY_PARAMS) {
-	auto ctag = ws.world.state_instance_get_flashpoint_tag(trigger::to_state(primary_slot));
-	auto fp_nation = ws.world.national_identity_get_nation_from_identity_holder(ctag);
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "flashpoint_nation"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, fp_nation ? trigger::to_generic(fp_nation) : -1, this_slot, from_slot, r_hi, r_lo,
-			indentation + indentation_amount);
-}
-uint32_t es_crisis_state_scope(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "crisis_state"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	if(ws.crisis_attacker_wargoals.size() > 0) {
-		auto first_wg = ws.crisis_attacker_wargoals.at(0);
-		auto target_nation = first_wg.target_nation;
-		auto target_state_def = first_wg.state;
-
-		for(auto st : ws.world.in_state_instance) {
-			if(st.get_nation_from_state_ownership() == target_nation && st.get_definition() == target_state_def) {
-				auto cstate = first_wg.state ? trigger::to_generic(st) : -1;
-				return display_subeffects(ws, tval, layout, cstate, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-			}
-		}
-	}
-	return 0;
-}
-uint32_t es_state_scope_province(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "containing_state"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box,
-				primary_slot != -1 ? text::produce_simple_string(ws, ws.world.province_get_name(trigger::to_prov(primary_slot)))
-													 : text::produce_simple_string(ws, "singular_province"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	auto st = primary_slot != -1 ? ws.world.province_get_state_membership(trigger::to_prov(primary_slot)) : dcon::state_instance_id{};
-	return display_subeffects(ws, tval, layout, st ? trigger::to_generic(st) : -1, this_slot, from_slot, r_hi, r_lo,
-			indentation + indentation_amount);
-}
-uint32_t es_state_scope_pop(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "containing_state"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "singular_pop"));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	auto st = primary_slot != -1 ? ws.world.province_get_state_membership(ws.world.pop_get_province_from_pop_location(trigger::to_pop(primary_slot))) : dcon::state_instance_id{};
-	return display_subeffects(ws, tval, layout, st ? trigger::to_generic(st) : -1, this_slot, from_slot, r_hi, r_lo,
-			indentation + indentation_amount);
-}
-uint32_t es_tag_scope(EFFECT_DISPLAY_PARAMS) {
-	auto tag = trigger::payload(tval[2]).tag_id;
-	auto tag_holder = ws.world.national_identity_get_nation_from_identity_holder(tag);
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, tag_holder ? text::get_name(ws, tag_holder) : ws.world.national_identity_get_name(tag)));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, tag_holder ? trigger::to_generic(tag_holder) : -1, this_slot, from_slot, r_hi, r_lo,
-			indentation + indentation_amount);
-}
-uint32_t es_integer_scope(EFFECT_DISPLAY_PARAMS) {
-	auto p = trigger::payload(tval[2]).prov_id;
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, ws.world.province_get_name(p)));
-		text::close_layout_box(layout, box);
-	}
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, trigger::to_generic(p), this_slot, from_slot, r_hi, r_lo,
-			indentation + indentation_amount);
-}
-
-uint32_t es_pop_type_scope_nation(EFFECT_DISPLAY_PARAMS) {
-	auto type = (tval[0] & effect::scope_has_limit) != 0 ? trigger::payload(tval[3]).popt_id : trigger::payload(tval[2]).popt_id;
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "every"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, ws.world.pop_type_get_name(type)));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "pop"));
-		text::close_layout_box(layout, box);
-	}
-
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_pop_type_scope_state(EFFECT_DISPLAY_PARAMS) {
-	auto type = (tval[0] & effect::scope_has_limit) != 0 ? trigger::payload(tval[3]).popt_id : trigger::payload(tval[2]).popt_id;
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "every"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, ws.world.pop_type_get_name(type)));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "pop"));
-		text::close_layout_box(layout, box);
-	}
-
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_pop_type_scope_province(EFFECT_DISPLAY_PARAMS) {
-	auto type = (tval[0] & effect::scope_has_limit) != 0 ? trigger::payload(tval[3]).popt_id : trigger::payload(tval[2]).popt_id;
-
-	{
-		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "every"));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, ws.world.pop_type_get_name(type)));
-		text::add_space_to_layout_box(ws, layout, box);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "pop"));
-		text::close_layout_box(layout, box);
-	}
-
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-
-	return display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_region_scope(EFFECT_DISPLAY_PARAMS) {
-	auto region = trigger::payload(tval[(tval[0] & effect::scope_has_limit) != 0 ? 3 : 2]).state_id;
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, region);
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
-uint32_t es_region_proper_scope(EFFECT_DISPLAY_PARAMS) {
-	auto region = (tval[0] & effect::scope_has_limit) != 0 ? trigger::payload(tval[3]).reg_id : trigger::payload(tval[2]).reg_id;
-	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, ws.world.region_get_name(region));
-	text::close_layout_box(layout, box);
-	show_limit(ws, tval, layout, -1, this_slot, from_slot, indentation);
-	return display_subeffects(ws, tval, layout, -1, this_slot, from_slot, r_hi, r_lo, indentation + indentation_amount);
-}
 uint32_t ef_none(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "no_effect"));
@@ -1507,7 +329,7 @@ uint32_t ef_none(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_capital(EFFECT_DISPLAY_PARAMS) {
 	auto new_capital = trigger::payload(tval[1]).prov_id;
 	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "move_capital_to"));
+	text::add_to_layout_box(ws, layout, box, effect_words(ws, "move_capital_to"));
 	text::add_space_to_layout_box(ws, layout, box);
 	text::add_to_layout_box(ws, layout, box, new_capital);
 	text::close_layout_box(layout, box);
@@ -1519,7 +341,7 @@ uint32_t ef_add_core_tag(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::adj, ws.world.national_identity_get_adjective(tag));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1530,7 +352,7 @@ uint32_t ef_add_core_tag_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::adj, ws.world.national_identity_get_adjective(tag));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1541,7 +363,7 @@ uint32_t ef_add_core_state_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_nation(this_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1551,7 +373,7 @@ uint32_t ef_add_core_state_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_prov(this_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1561,7 +383,7 @@ uint32_t ef_add_core_state_this_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_state(this_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1571,7 +393,7 @@ uint32_t ef_add_core_state_this_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_pop(this_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1581,7 +403,7 @@ uint32_t ef_add_core_state_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_from_to_map(ws, m, trigger::to_prov(from_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1591,7 +413,7 @@ uint32_t ef_add_core_state_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_from_to_map(ws, m, trigger::to_nation(from_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1601,7 +423,7 @@ uint32_t ef_add_core_state_reb(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_from_to_map(ws, m, trigger::to_rebel(from_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1611,7 +433,7 @@ uint32_t ef_add_core_int(EFFECT_DISPLAY_PARAMS) {
 	auto prov = trigger::payload(tval[1]).prov_id;
 	{
 		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "add_core_to"));
+		text::add_to_layout_box(ws, layout, box, effect_words(ws, "add_core_to"));
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, prov);
 		text::close_layout_box(layout, box);
@@ -1624,7 +446,7 @@ uint32_t ef_add_core_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_nation(this_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1634,7 +456,7 @@ uint32_t ef_add_core_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_prov(this_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1644,7 +466,7 @@ uint32_t ef_add_core_this_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_state(this_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1654,7 +476,7 @@ uint32_t ef_add_core_this_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_pop(this_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1664,7 +486,7 @@ uint32_t ef_add_core_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_from_to_map(ws, m, trigger::to_nation(from_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1674,7 +496,7 @@ uint32_t ef_add_core_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_from_to_map(ws, m, trigger::to_prov(from_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1684,7 +506,7 @@ uint32_t ef_add_core_reb(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_from_to_map(ws, m, trigger::to_rebel(from_slot));
-		text::localised_format_box(ws, layout, box, "add_x_core", m);
+		effect_text(ws, layout, box, "add_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1695,7 +517,7 @@ uint32_t ef_remove_core_tag(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::adj, ws.world.national_identity_get_adjective(tag));
-		text::localised_format_box(ws, layout, box, "remove_x_core", m);
+		effect_text(ws, layout, box, "remove_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1706,7 +528,7 @@ uint32_t ef_remove_core_tag_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::adj, ws.world.national_identity_get_adjective(tag));
-		text::localised_format_box(ws, layout, box, "remove_x_core", m);
+		effect_text(ws, layout, box, "remove_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1715,7 +537,7 @@ uint32_t ef_remove_core_int(EFFECT_DISPLAY_PARAMS) {
 	auto prov = trigger::payload(tval[1]).prov_id;
 	{
 		auto box = text::open_layout_box(layout, indentation);
-		text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "remove_core_from"));
+		text::add_to_layout_box(ws, layout, box, effect_words(ws, "remove_core_from"));
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, prov);
 		text::close_layout_box(layout, box);
@@ -1727,7 +549,7 @@ uint32_t ef_remove_core_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_nation(this_slot));
-		text::localised_format_box(ws, layout, box, "remove_x_core", m);
+		effect_text(ws, layout, box, "remove_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1737,7 +559,7 @@ uint32_t ef_remove_core_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_prov(this_slot));
-		text::localised_format_box(ws, layout, box, "remove_x_core", m);
+		effect_text(ws, layout, box, "remove_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1747,7 +569,7 @@ uint32_t ef_remove_core_this_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_state(this_slot));
-		text::localised_format_box(ws, layout, box, "remove_x_core", m);
+		effect_text(ws, layout, box, "remove_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1757,7 +579,7 @@ uint32_t ef_remove_core_this_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_this_to_map(ws, m, trigger::to_pop(this_slot));
-		text::localised_format_box(ws, layout, box, "remove_x_core", m);
+		effect_text(ws, layout, box, "remove_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1767,7 +589,7 @@ uint32_t ef_remove_core_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_from_to_map(ws, m, trigger::to_nation(from_slot));
-		text::localised_format_box(ws, layout, box, "remove_x_core", m);
+		effect_text(ws, layout, box, "remove_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1777,7 +599,7 @@ uint32_t ef_remove_core_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_from_to_map(ws, m, trigger::to_prov(from_slot));
-		text::localised_format_box(ws, layout, box, "remove_x_core", m);
+		effect_text(ws, layout, box, "remove_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1787,7 +609,7 @@ uint32_t ef_remove_core_reb(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_adj_from_to_map(ws, m, trigger::to_rebel(from_slot));
-		text::localised_format_box(ws, layout, box, "remove_x_core", m);
+		effect_text(ws, layout, box, "remove_x_core", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1798,7 +620,7 @@ uint32_t ef_change_region_name_state(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		dcon::text_key name{ dcon::text_key::value_base_t(trigger::read_int32_t_from_payload(tval + 1)) };
 		text::add_to_substitution_map(m, text::variable_type::text, name);
-		text::localised_format_box(ws, layout, box, "change_name_to", m);
+		effect_text(ws, layout, box, "change_name_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1809,7 +631,7 @@ uint32_t ef_change_region_name_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		dcon::text_key name{ dcon::text_key::value_base_t(trigger::read_int32_t_from_payload(tval + 1)) };
 		text::add_to_substitution_map(m, text::variable_type::text, name);
-		text::localised_format_box(ws, layout, box, "change_state_name_to", m);
+		effect_text(ws, layout, box, "change_state_name_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1825,7 +647,7 @@ uint32_t ef_trade_goods(EFFECT_DISPLAY_PARAMS) {
 
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.commodity_get_name(trigger::payload(tval[1]).com_id));
-		text::localised_format_box(ws, layout, box, "change_rgo_production_to", m);
+		effect_text(ws, layout, box, "change_rgo_production_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1835,7 +657,7 @@ uint32_t ef_add_accepted_culture(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.culture_get_name(trigger::payload(tval[1]).cul_id));
-		text::localised_format_box(ws, layout, box, "make_accepted_culture", m);
+		effect_text(ws, layout, box, "make_accepted_culture", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1844,7 +666,7 @@ uint32_t ef_add_accepted_culture_union(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "union_culture_accepted", m);
+		effect_text(ws, layout, box, "union_culture_accepted", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1855,7 +677,7 @@ uint32_t ef_add_accepted_culture_this(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.nation_get_primary_culture(trigger::to_nation(this_slot)).get_name());
-		text::localised_format_box(ws, layout, box, "make_accepted_culture", m);
+		effect_text(ws, layout, box, "make_accepted_culture", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1865,7 +687,7 @@ uint32_t ef_add_accepted_culture_from(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.nation_get_primary_culture(trigger::to_nation(from_slot)).get_name());
-		text::localised_format_box(ws, layout, box, "make_accepted_culture", m);
+		effect_text(ws, layout, box, "make_accepted_culture", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1876,7 +698,7 @@ uint32_t ef_primary_culture(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.culture_get_name(trigger::payload(tval[1]).cul_id));
-		text::localised_format_box(ws, layout, box, "primary_culture_changes_to", m);
+		effect_text(ws, layout, box, "primary_culture_changes_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1902,7 +724,9 @@ void add_to_map(sys::state& ws, text::substitution_map& map, T v, std::string_vi
 	if(v) {
 		text::add_to_substitution_map(map, text::variable_type::text, f(v));
 	} else {
-		if(auto k = ws.lookup_key(alt); k) {
+		if(auto const plain = find_plain_words(alt); !plain.empty()) {
+			text::add_to_substitution_map(map, text::variable_type::text, plain);
+		} else if(auto k = ws.lookup_key(alt); k) {
 			text::add_to_substitution_map(map, text::variable_type::text, k);
 		} else {
 			text::add_to_substitution_map(map, text::variable_type::text, alt);
@@ -1915,7 +739,7 @@ uint32_t ef_primary_culture_this_nation(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, trigger::to_nation(this_slot), "this_nation_culture",
 				[&](auto id) { return ws.world.culture_get_name(ws.world.nation_get_primary_culture(id)); });
-		text::localised_format_box(ws, layout, box, "primary_culture_changes_to", m);
+		effect_text(ws, layout, box, "primary_culture_changes_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1926,7 +750,7 @@ uint32_t ef_primary_culture_this_state(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation_culture",
 				[&](auto id) { return ws.world.culture_get_name(ws.world.nation_get_primary_culture(id)); });
-		text::localised_format_box(ws, layout, box, "primary_culture_changes_to", m);
+		effect_text(ws, layout, box, "primary_culture_changes_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1937,7 +761,7 @@ uint32_t ef_primary_culture_this_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation_culture",
 				[&](auto id) { return ws.world.culture_get_name(ws.world.nation_get_primary_culture(id)); });
-		text::localised_format_box(ws, layout, box, "primary_culture_changes_to", m);
+		effect_text(ws, layout, box, "primary_culture_changes_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1948,7 +772,7 @@ uint32_t ef_primary_culture_this_pop(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation_culture",
 				[&](auto id) { return ws.world.culture_get_name(ws.world.nation_get_primary_culture(id)); });
-		text::localised_format_box(ws, layout, box, "primary_culture_changes_to", m);
+		effect_text(ws, layout, box, "primary_culture_changes_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1959,7 +783,7 @@ uint32_t ef_primary_culture_from_nation(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation_culture",
 				[&](auto id) { return ws.world.culture_get_name(ws.world.nation_get_primary_culture(id)); });
-		text::localised_format_box(ws, layout, box, "primary_culture_changes_to", m);
+		effect_text(ws, layout, box, "primary_culture_changes_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1969,7 +793,7 @@ uint32_t ef_remove_accepted_culture(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.culture_get_name(trigger::payload(tval[1]).cul_id));
-		text::localised_format_box(ws, layout, box, "alice_remove_accepted_culture", m);
+		effect_text(ws, layout, box, "alice_remove_accepted_culture", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -1978,7 +802,7 @@ uint32_t ef_life_rating(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "life_rating", m);
+		effect_text(ws, layout, box, "life_rating", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -1991,17 +815,11 @@ uint32_t ef_religion(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.religion_get_name(rel));
-		text::localised_format_box(ws, layout, box, "make_national_religion", m);
+		effect_text(ws, layout, box, "make_national_religion", m);
 		text::close_layout_box(layout, box);
 		auto mod_id = ws.world.religion_get_nation_modifier(rel);
-		auto n = trigger::to_nation(primary_slot);
-		auto dr = ws.world.nation_get_dominant_religion(n);
-		if(bool(mod_id)) {
-			text::add_line(ws, layout, "when", 15);
-			text::add_line_with_condition(ws, layout, "religion_nation_modifier", dr == rel, text::variable_type::name, ws.world.religion_get_name(rel), 30);
-			text::add_line(ws, layout, "giving_modifier",15);
-			modifier_description(ws, layout, mod_id, 30);
-		}
+		if(bool(mod_id) && ws.world.nation_get_dominant_religion(trigger::to_nation(primary_slot)) == rel) // it only counts then
+			modifier_description(ws, layout, mod_id, indentation + indentation_amount);
 	}
 	return 0;
 }
@@ -2010,7 +828,7 @@ uint32_t ef_religion_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.religion_get_name(trigger::payload(tval[1]).rel_id));
-		text::localised_format_box(ws, layout, box, "make_province_religion", m);
+		effect_text(ws, layout, box, "make_province_religion", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2020,7 +838,7 @@ uint32_t ef_religion_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.religion_get_name(trigger::payload(tval[1]).rel_id));
-		text::localised_format_box(ws, layout, box, "make_pop_religion", m);
+		effect_text(ws, layout, box, "make_pop_religion", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2030,7 +848,7 @@ uint32_t ef_set_culture_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.culture_get_name(trigger::payload(tval[1]).cul_id));
-		text::localised_format_box(ws, layout, box, "make_pop_culture", m);
+		effect_text(ws, layout, box, "make_pop_culture", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2039,7 +857,7 @@ uint32_t ef_is_slave_state_yes(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "make_slave_state", m);
+		effect_text(ws, layout, box, "make_slave_state", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2048,7 +866,7 @@ uint32_t ef_is_slave_pop_yes(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "make_slave_pop", m);
+		effect_text(ws, layout, box, "make_slave_pop", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2057,7 +875,7 @@ uint32_t ef_research_points(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "research_points", m);
+		effect_text(ws, layout, box, "research_points", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -2068,7 +886,7 @@ uint32_t ef_tech_school(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
-	text::localised_format_box(ws, layout, box, "change_tech_school", m);
+	effect_text(ws, layout, box, "change_tech_school", m);
 	text::close_layout_box(layout, box);
 	if(ws.user_settings.spoilers) {
 		modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + +indentation_amount, 1);
@@ -2081,7 +899,7 @@ uint32_t ef_government(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.world.government_type_get_name(trigger::payload(tval[1]).gov_id));
-		text::localised_format_box(ws, layout, box, "change_government_to", m);
+		effect_text(ws, layout, box, "change_government_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2095,7 +913,7 @@ uint32_t ef_government_reb(EFFECT_DISPLAY_PARAMS) {
 			if(new_gov)
 				text::add_to_substitution_map(m, text::variable_type::text, ws.world.government_type_get_name(new_gov));
 		}
-		text::localised_format_box(ws, layout, box, "change_government_to", m);
+		effect_text(ws, layout, box, "change_government_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2106,7 +924,7 @@ uint32_t ef_treasury(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		display_value(text::fp_currency{ amount }, true, ws, layout, box);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "add_to_treasury", m);
+		effect_text(ws, layout, box, "add_to_treasury", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2117,7 +935,7 @@ uint32_t ef_war_exhaustion(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "military_war_exhaustion", m);
+		effect_text(ws, layout, box, "military_war_exhaustion", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ amount }, false, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -2130,7 +948,7 @@ uint32_t ef_diplo_points(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "tb_diplomacy_diplopoints", m);
+		effect_text(ws, layout, box, "tb_diplomacy_diplopoints", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_one_place{ amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -2143,7 +961,7 @@ uint32_t ef_suppression_points(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "tb_suppression_points", m);
+		effect_text(ws, layout, box, "tb_suppression_points", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_one_place{ amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -2163,7 +981,7 @@ uint32_t ef_prestige(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "prestige", m);
+		effect_text(ws, layout, box, "prestige", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(change), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -2175,7 +993,7 @@ uint32_t ef_change_tag(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, trigger::payload(tval[1]).tag_id);
-		text::localised_format_box(ws, layout, box, "become_blank", m);
+		effect_text(ws, layout, box, "become_blank", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2194,7 +1012,7 @@ uint32_t ef_change_tag_culture(EFFECT_DISPLAY_PARAMS) {
 				text::add_to_substitution_map(m, text::variable_type::text, k);
 			}
 		}
-		text::localised_format_box(ws, layout, box, "become_blank", m);
+		effect_text(ws, layout, box, "become_blank", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2204,7 +1022,7 @@ uint32_t ef_change_tag_no_core_switch(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, trigger::payload(tval[1]).tag_id);
-		text::localised_format_box(ws, layout, box, "player_control_change", m);
+		effect_text(ws, layout, box, "player_control_change", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2223,7 +1041,7 @@ uint32_t ef_change_tag_no_core_switch_culture(EFFECT_DISPLAY_PARAMS) {
 				text::add_to_substitution_map(m, text::variable_type::text, k);
 			}
 		}
-		text::localised_format_box(ws, layout, box, "player_control_change", m);
+		effect_text(ws, layout, box, "player_control_change", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2234,7 +1052,7 @@ uint32_t ef_set_country_flag(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.national_definitions.flag_variable_names[trigger::payload(tval[1]).natf_id]);
-		text::localised_format_box(ws, layout, box, "set_national_flag", m);
+		effect_text(ws, layout, box, "set_national_flag", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2245,7 +1063,7 @@ uint32_t ef_clr_country_flag(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.national_definitions.flag_variable_names[trigger::payload(tval[1]).natf_id]);
-		text::localised_format_box(ws, layout, box, "remove_national_flag", m);
+		effect_text(ws, layout, box, "remove_national_flag", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2256,7 +1074,7 @@ uint32_t ef_military_access(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "get_access_with", m);
+		effect_text(ws, layout, box, "get_access_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2266,7 +1084,7 @@ uint32_t ef_military_access_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "get_access_with", m);
+		effect_text(ws, layout, box, "get_access_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2276,7 +1094,7 @@ uint32_t ef_military_access_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "get_access_with", m);
+		effect_text(ws, layout, box, "get_access_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2286,7 +1104,7 @@ uint32_t ef_military_access_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "get_access_with", m);
+		effect_text(ws, layout, box, "get_access_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2296,7 +1114,7 @@ uint32_t ef_military_access_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "get_access_with", m);
+		effect_text(ws, layout, box, "get_access_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2306,7 +1124,7 @@ uint32_t ef_badboy(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "infamy", m);
+		effect_text(ws, layout, box, "infamy", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_one_place{ amount }, false, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -2319,7 +1137,7 @@ uint32_t ef_secede_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "change_province_owner", m);
+		effect_text(ws, layout, box, "change_province_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2330,7 +1148,7 @@ uint32_t ef_secede_province_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "change_state_owner", m);
+		effect_text(ws, layout, box, "change_state_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2340,7 +1158,7 @@ uint32_t ef_secede_province_state_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_owner", m);
+		effect_text(ws, layout, box, "change_state_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2350,7 +1168,7 @@ uint32_t ef_secede_province_state_this_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_owner", m);
+		effect_text(ws, layout, box, "change_state_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2360,7 +1178,7 @@ uint32_t ef_secede_province_state_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_owner", m);
+		effect_text(ws, layout, box, "change_state_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2370,7 +1188,7 @@ uint32_t ef_secede_province_state_this_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_owner", m);
+		effect_text(ws, layout, box, "change_state_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2380,7 +1198,7 @@ uint32_t ef_secede_province_state_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_owner", m);
+		effect_text(ws, layout, box, "change_state_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2390,7 +1208,7 @@ uint32_t ef_secede_province_state_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_owner", m);
+		effect_text(ws, layout, box, "change_state_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2400,7 +1218,7 @@ uint32_t ef_secede_province_state_reb(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_rebel(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_owner", m);
+		effect_text(ws, layout, box, "change_state_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2410,7 +1228,7 @@ uint32_t ef_secede_province_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_owner", m);
+		effect_text(ws, layout, box, "change_province_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2420,7 +1238,7 @@ uint32_t ef_secede_province_this_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_owner", m);
+		effect_text(ws, layout, box, "change_province_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2430,7 +1248,7 @@ uint32_t ef_secede_province_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_owner", m);
+		effect_text(ws, layout, box, "change_province_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2440,7 +1258,7 @@ uint32_t ef_secede_province_this_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_owner", m);
+		effect_text(ws, layout, box, "change_province_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2450,7 +1268,7 @@ uint32_t ef_secede_province_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_owner", m);
+		effect_text(ws, layout, box, "change_province_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2460,7 +1278,7 @@ uint32_t ef_secede_province_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_owner", m);
+		effect_text(ws, layout, box, "change_province_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2470,7 +1288,7 @@ uint32_t ef_secede_province_reb(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_rebel(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_owner", m);
+		effect_text(ws, layout, box, "change_province_owner", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2481,7 +1299,7 @@ uint32_t ef_inherit(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "annex_effect", m);
+		effect_text(ws, layout, box, "annex_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2491,7 +1309,7 @@ uint32_t ef_inherit_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annex_effect", m);
+		effect_text(ws, layout, box, "annex_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2501,7 +1319,7 @@ uint32_t ef_inherit_this_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annex_effect", m);
+		effect_text(ws, layout, box, "annex_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2511,7 +1329,7 @@ uint32_t ef_inherit_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annex_effect", m);
+		effect_text(ws, layout, box, "annex_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2521,7 +1339,7 @@ uint32_t ef_inherit_this_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annex_effect", m);
+		effect_text(ws, layout, box, "annex_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2531,7 +1349,7 @@ uint32_t ef_inherit_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annex_effect", m);
+		effect_text(ws, layout, box, "annex_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2541,7 +1359,7 @@ uint32_t ef_inherit_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annex_effect", m);
+		effect_text(ws, layout, box, "annex_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2552,7 +1370,7 @@ uint32_t ef_annex_to(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "annexed_by_effect", m);
+		effect_text(ws, layout, box, "annexed_by_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2562,7 +1380,7 @@ uint32_t ef_annex_to_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annexed_by_effect", m);
+		effect_text(ws, layout, box, "annexed_by_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2572,7 +1390,7 @@ uint32_t ef_annex_to_this_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annexed_by_effect", m);
+		effect_text(ws, layout, box, "annexed_by_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2582,7 +1400,7 @@ uint32_t ef_annex_to_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annexed_by_effect", m);
+		effect_text(ws, layout, box, "annexed_by_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2592,7 +1410,7 @@ uint32_t ef_annex_to_this_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annexed_by_effect", m);
+		effect_text(ws, layout, box, "annexed_by_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2602,7 +1420,7 @@ uint32_t ef_annex_to_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annexed_by_effect", m);
+		effect_text(ws, layout, box, "annexed_by_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2612,7 +1430,7 @@ uint32_t ef_annex_to_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "annexed_by_effect", m);
+		effect_text(ws, layout, box, "annexed_by_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2622,7 +1440,7 @@ uint32_t ef_release(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, trigger::payload(tval[1]).tag_id);
-		text::localised_format_box(ws, layout, box, "core_return", m);
+		effect_text(ws, layout, box, "core_return", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2632,7 +1450,7 @@ uint32_t ef_release_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "core_return", m);
+		effect_text(ws, layout, box, "core_return", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2642,7 +1460,7 @@ uint32_t ef_release_this_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "core_return", m);
+		effect_text(ws, layout, box, "core_return", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2652,7 +1470,7 @@ uint32_t ef_release_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "core_return", m);
+		effect_text(ws, layout, box, "core_return", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2662,7 +1480,7 @@ uint32_t ef_release_this_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "core_return", m);
+		effect_text(ws, layout, box, "core_return", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2672,7 +1490,7 @@ uint32_t ef_release_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "core_return", m);
+		effect_text(ws, layout, box, "core_return", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2682,7 +1500,7 @@ uint32_t ef_release_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "core_return", m);
+		effect_text(ws, layout, box, "core_return", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2693,7 +1511,7 @@ uint32_t ef_change_controller(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "change_province_controller", m);
+		effect_text(ws, layout, box, "change_province_controller", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2703,7 +1521,7 @@ uint32_t ef_change_controller_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_controller", m);
+		effect_text(ws, layout, box, "change_province_controller", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2713,7 +1531,7 @@ uint32_t ef_change_controller_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_controller", m);
+		effect_text(ws, layout, box, "change_province_controller", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2723,7 +1541,7 @@ uint32_t ef_change_controller_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_controller", m);
+		effect_text(ws, layout, box, "change_province_controller", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2733,7 +1551,7 @@ uint32_t ef_change_controller_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_province_controller", m);
+		effect_text(ws, layout, box, "change_province_controller", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2744,7 +1562,7 @@ uint32_t ef_change_controller_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "change_state_controller", m);
+		effect_text(ws, layout, box, "change_state_controller", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2754,7 +1572,7 @@ uint32_t ef_change_controller_state_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_controller", m);
+		effect_text(ws, layout, box, "change_state_controller", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2764,7 +1582,7 @@ uint32_t ef_change_controller_state_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_controller", m);
+		effect_text(ws, layout, box, "change_state_controller", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2774,7 +1592,7 @@ uint32_t ef_change_controller_state_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_controller", m);
+		effect_text(ws, layout, box, "change_state_controller", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2784,7 +1602,7 @@ uint32_t ef_change_controller_state_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "change_state_controller", m);
+		effect_text(ws, layout, box, "change_state_controller", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2795,7 +1613,7 @@ uint32_t ef_infrastructure(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, economy::province_building_type_get_level_text(type), m);
+		effect_text(ws, layout, box, economy::province_building_type_get_level_text(type), m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(amount), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -2807,7 +1625,7 @@ uint32_t ef_money(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "pop_savings", m);
+		effect_text(ws, layout, box, "pop_savings", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_currency{ amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -2819,7 +1637,7 @@ uint32_t ef_leadership(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "leadership_points", m);
+		effect_text(ws, layout, box, "leadership_points", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(amount), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -2832,7 +1650,7 @@ uint32_t ef_create_vassal(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "release_as_vassal", m);
+		effect_text(ws, layout, box, "become_vassal", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2842,7 +1660,7 @@ uint32_t ef_create_vassal_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "release_as_vassal", m);
+		effect_text(ws, layout, box, "become_vassal", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2852,7 +1670,7 @@ uint32_t ef_create_vassal_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "release_as_vassal", m);
+		effect_text(ws, layout, box, "become_vassal", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2862,7 +1680,7 @@ uint32_t ef_create_vassal_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "release_as_vassal", m);
+		effect_text(ws, layout, box, "become_vassal", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2872,7 +1690,7 @@ uint32_t ef_create_vassal_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "release_as_vassal", m);
+		effect_text(ws, layout, box, "become_vassal", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2883,7 +1701,7 @@ uint32_t ef_end_military_access(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "lose_access_with", m);
+		effect_text(ws, layout, box, "lose_access_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2893,7 +1711,7 @@ uint32_t ef_end_military_access_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "lose_access_with", m);
+		effect_text(ws, layout, box, "lose_access_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2903,7 +1721,7 @@ uint32_t ef_end_military_access_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "lose_access_with", m);
+		effect_text(ws, layout, box, "lose_access_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2913,7 +1731,7 @@ uint32_t ef_end_military_access_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "lose_access_with", m);
+		effect_text(ws, layout, box, "lose_access_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2923,7 +1741,7 @@ uint32_t ef_end_military_access_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "lose_access_with", m);
+		effect_text(ws, layout, box, "lose_access_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2934,7 +1752,7 @@ uint32_t ef_leave_alliance(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "end_alliance", m);
+		effect_text(ws, layout, box, "end_alliance", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2944,7 +1762,7 @@ uint32_t ef_leave_alliance_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "end_alliance", m);
+		effect_text(ws, layout, box, "end_alliance", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2954,7 +1772,7 @@ uint32_t ef_leave_alliance_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "end_alliance", m);
+		effect_text(ws, layout, box, "end_alliance", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2964,7 +1782,7 @@ uint32_t ef_leave_alliance_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "end_alliance", m);
+		effect_text(ws, layout, box, "end_alliance", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2974,7 +1792,7 @@ uint32_t ef_leave_alliance_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "end_alliance", m);
+		effect_text(ws, layout, box, "end_alliance", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2985,7 +1803,7 @@ uint32_t ef_end_war(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "end_war_with", m);
+		effect_text(ws, layout, box, "end_war_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -2995,7 +1813,7 @@ uint32_t ef_end_war_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "end_war_with", m);
+		effect_text(ws, layout, box, "end_war_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3005,7 +1823,7 @@ uint32_t ef_end_war_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "end_war_with", m);
+		effect_text(ws, layout, box, "end_war_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3015,7 +1833,7 @@ uint32_t ef_end_war_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "end_war_with", m);
+		effect_text(ws, layout, box, "end_war_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3025,7 +1843,7 @@ uint32_t ef_end_war_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "end_war_with", m);
+		effect_text(ws, layout, box, "end_war_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3034,7 +1852,7 @@ uint32_t ef_enable_ideology(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-	text::localised_format_box(ws, layout, box, "enable_ideology", m);
+	effect_text(ws, layout, box, "enable_ideology", m);
 	text::close_layout_box(layout, box);
 	return 0;
 }
@@ -3042,7 +1860,7 @@ uint32_t ef_ruling_party_ideology(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-	text::localised_format_box(ws, layout, box, "change_ruling_party", m);
+	effect_text(ws, layout, box, "change_ruling_party", m);
 	text::close_layout_box(layout, box);
 	return 0;
 }
@@ -3051,7 +1869,7 @@ uint32_t ef_plurality(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "plurality", m);
+		effect_text(ws, layout, box, "plurality", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3059,65 +1877,21 @@ uint32_t ef_plurality(EFFECT_DISPLAY_PARAMS) {
 	return 0;
 }
 uint32_t ef_remove_province_modifier(EFFECT_DISPLAY_PARAMS) {
-	auto mod_id = trigger::payload(tval[1]).mod_id;
-
-	// Show only if applicable
-	auto modifiers_range = ws.world.province_get_current_modifiers(trigger::to_prov(this_slot));
-	auto count = modifiers_range.size();
-	for(uint32_t i = count; i-- > 0;) {
-		if(modifiers_range.at(i).mod_id == mod_id) {
-			auto box = text::open_layout_box(layout, indentation);
-			text::substitution_map m;
-			text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
-			text::localised_format_box(ws, layout, box, "remove_prov_mod", m);
-			text::close_layout_box(layout, box);
-			modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
-			return 0;
-		}
-	}
-
-	// Always display with spoilers
-	if(ws.user_settings.spoilers) {
-		auto box = text::open_layout_box(layout, indentation);
-		text::substitution_map m;
-		text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
-		text::localised_format_box(ws, layout, box, "remove_prov_mod", m);
-		text::close_layout_box(layout, box);
-		modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
-	}
-
+	auto box = text::open_layout_box(layout, indentation);
+	text::substitution_map m;
+	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
+	effect_text(ws, layout, box, "remove_prov_mod", m);
+	text::close_layout_box(layout, box);
+	modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
 	return 0;
 }
 uint32_t ef_remove_country_modifier(EFFECT_DISPLAY_PARAMS) {
-	auto mod_id = trigger::payload(tval[1]).mod_id;
-
-	// Show only when applicable
-	auto modifiers_range = ws.world.nation_get_current_modifiers(trigger::to_nation(this_slot));
-	auto count = modifiers_range.size();
-	for(uint32_t i = count; i-- > 0;) {
-		if(modifiers_range.at(i).mod_id == mod_id) {
-			auto box = text::open_layout_box(layout, indentation);
-			text::substitution_map m;
-			text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(mod_id));
-			text::localised_format_box(ws, layout, box, "remove_nat_mod", m);
-			text::close_layout_box(layout, box);
-			modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
-			return 0;
-		}
-	}
-
-	// Always display with spoilers
-	if(ws.user_settings.spoilers) {
-		auto box = text::open_layout_box(layout, indentation);
-		text::substitution_map m;
-		text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(mod_id));
-		text::localised_format_box(ws, layout, box, "remove_nat_mod", m);
-		text::close_layout_box(layout, box);
-		if(ws.user_settings.spoilers) {
-			modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
-		}
-	}
-
+	auto box = text::open_layout_box(layout, indentation);
+	text::substitution_map m;
+	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
+	effect_text(ws, layout, box, "remove_nat_mod", m);
+	text::close_layout_box(layout, box);
+	modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
 	return 0;
 }
 uint32_t ef_create_alliance(EFFECT_DISPLAY_PARAMS) {
@@ -3126,7 +1900,7 @@ uint32_t ef_create_alliance(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "make_alliance", m);
+		effect_text(ws, layout, box, "make_alliance", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3136,7 +1910,7 @@ uint32_t ef_create_alliance_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "make_alliance", m);
+		effect_text(ws, layout, box, "make_alliance", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3146,7 +1920,7 @@ uint32_t ef_create_alliance_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "make_alliance", m);
+		effect_text(ws, layout, box, "make_alliance", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3156,7 +1930,7 @@ uint32_t ef_create_alliance_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "make_alliance", m);
+		effect_text(ws, layout, box, "make_alliance", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3166,7 +1940,7 @@ uint32_t ef_create_alliance_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "make_alliance", m);
+		effect_text(ws, layout, box, "make_alliance", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3180,13 +1954,13 @@ uint32_t ef_release_vassal(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, holder);
-		text::localised_format_box(ws, layout, box, "release_as_vassal", m);
+		effect_text(ws, layout, box, "release_as_vassal", m);
 		text::close_layout_box(layout, box);
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, holder);
-		text::localised_format_box(ws, layout, box, "becomes_independent", m);
+		effect_text(ws, layout, box, "becomes_independent", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3198,13 +1972,13 @@ uint32_t ef_release_vassal_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, holder);
-		text::localised_format_box(ws, layout, box, "release_as_vassal", m);
+		effect_text(ws, layout, box, "release_as_vassal", m);
 		text::close_layout_box(layout, box);
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "becomes_independent", m);
+		effect_text(ws, layout, box, "becomes_independent", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3216,13 +1990,13 @@ uint32_t ef_release_vassal_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, holder);
-		text::localised_format_box(ws, layout, box, "release_as_vassal", m);
+		effect_text(ws, layout, box, "release_as_vassal", m);
 		text::close_layout_box(layout, box);
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "becomes_independent", m);
+		effect_text(ws, layout, box, "becomes_independent", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3234,13 +2008,13 @@ uint32_t ef_release_vassal_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, holder);
-		text::localised_format_box(ws, layout, box, "release_as_vassal", m);
+		effect_text(ws, layout, box, "release_as_vassal", m);
 		text::close_layout_box(layout, box);
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "becomes_independent", m);
+		effect_text(ws, layout, box, "becomes_independent", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3252,13 +2026,13 @@ uint32_t ef_release_vassal_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, holder);
-		text::localised_format_box(ws, layout, box, "release_as_vassal", m);
+		effect_text(ws, layout, box, "release_as_vassal", m);
 		text::close_layout_box(layout, box);
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "becomes_independent", m);
+		effect_text(ws, layout, box, "becomes_independent", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3267,13 +2041,13 @@ uint32_t ef_release_vassal_reb(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	add_to_map(ws, m, convert_this(ws, trigger::to_rebel(from_slot)), "from_nation", [](auto x) { return x; });
-	text::localised_format_box(ws, layout, box, "release_as_independent", m);
+	effect_text(ws, layout, box, "release_as_independent", m);
 	text::close_layout_box(layout, box);
 	return 0;
 }
 uint32_t ef_release_vassal_random(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
-	text::localised_format_box(ws, layout, box, "no_effect");
+	effect_text(ws, layout, box, "no_effect");
 	text::close_layout_box(layout, box);
 	return 0;
 }
@@ -3282,16 +2056,16 @@ uint32_t ef_change_province_name(EFFECT_DISPLAY_PARAMS) {
 	text::substitution_map m;
 	dcon::text_key name{ dcon::text_key::value_base_t(trigger::read_int32_t_from_payload(tval + 1)) };
 	text::add_to_substitution_map(m, text::variable_type::text, name);
-	text::localised_format_box(ws, layout, box, "change_name_to", m);
+	effect_text(ws, layout, box, "change_name_to", m);
 	text::close_layout_box(layout, box);
 	return 0;
 }
 uint32_t ef_enable_canal(EFFECT_DISPLAY_PARAMS) {
+	static constexpr std::string_view canals[] = { "Kiel Canal", "Suez Canal", "Panama Canal" };
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	auto canal_name = text::produce_simple_string(ws, std::string("canal_") + std::to_string(tval[1]));
-	text::add_to_substitution_map(m, text::variable_type::name, std::string_view{ canal_name });
-	text::localised_format_box(ws, layout, box, "enable_canal", m);
+	text::add_to_substitution_map(m, text::variable_type::name, tval[1] >= 1 && tval[1] <= std::size(canals) ? canals[tval[1] - 1] : std::string_view("canal"));
+	effect_text(ws, layout, box, "enable_canal", m);
 	text::close_layout_box(layout, box);
 	return 0;
 }
@@ -3301,7 +2075,7 @@ uint32_t ef_set_global_flag(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1]).glob_id]);
-		text::localised_format_box(ws, layout, box, "set_global_flag", m);
+		effect_text(ws, layout, box, "set_global_flag", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3312,7 +2086,7 @@ uint32_t ef_clr_global_flag(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1]).glob_id]);
-		text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+		effect_text(ws, layout, box, "remove_global_flag", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3321,7 +2095,7 @@ uint32_t ef_nationalvalue_province(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
-	text::localised_format_box(ws, layout, box, "change_national_value", m);
+	effect_text(ws, layout, box, "change_national_value", m);
 	text::close_layout_box(layout, box);
 	if(ws.user_settings.spoilers) {
 		modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
@@ -3332,7 +2106,7 @@ uint32_t ef_nationalvalue_nation(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
-	text::localised_format_box(ws, layout, box, "change_national_value", m);
+	effect_text(ws, layout, box, "change_national_value", m);
 	text::close_layout_box(layout, box);
 	if(ws.user_settings.spoilers) {
 		modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
@@ -3342,7 +2116,7 @@ uint32_t ef_nationalvalue_nation(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_civilized_yes(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
-		text::localised_format_box(ws, layout, box, "become_civ");
+		effect_text(ws, layout, box, "become_civ");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3350,7 +2124,7 @@ uint32_t ef_civilized_yes(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_civilized_no(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
-		text::localised_format_box(ws, layout, box, "become_unciv");
+		effect_text(ws, layout, box, "become_unciv");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3358,7 +2132,7 @@ uint32_t ef_civilized_no(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_is_slave_state_no(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
-		text::localised_format_box(ws, layout, box, "free_slave_state");
+		effect_text(ws, layout, box, "free_slave_state");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3366,7 +2140,7 @@ uint32_t ef_is_slave_state_no(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_is_slave_pop_no(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
-		text::localised_format_box(ws, layout, box, "free_slave_pop");
+		effect_text(ws, layout, box, "free_slave_pop");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3374,7 +2148,7 @@ uint32_t ef_is_slave_pop_no(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_election(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
-		text::localised_format_box(ws, layout, box, "hold_election");
+		effect_text(ws, layout, box, "hold_election");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3387,7 +2161,7 @@ uint32_t ef_social_reform(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::issue, opt.get_parent_issue().get_name());
 		text::add_to_substitution_map(m, text::variable_type::text, opt.get_name());
-		text::localised_format_box(ws, layout, box, "issue_change", m);
+		effect_text(ws, layout, box, "issue_change", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3400,7 +2174,7 @@ uint32_t ef_political_reform(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::issue, opt.get_parent_issue().get_name());
 		text::add_to_substitution_map(m, text::variable_type::text, opt.get_name());
-		text::localised_format_box(ws, layout, box, "issue_change", m);
+		effect_text(ws, layout, box, "issue_change", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3416,13 +2190,13 @@ uint32_t ef_add_tax_relative_income(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		display_value(text::fp_currency{ combined_amount }, true, ws, layout, box);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "add_to_treasury", m);
+		effect_text(ws, layout, box, "add_to_treasury", m);
 		text::close_layout_box(layout, box);
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		display_value(text::fp_percentage{ amount }, true, ws, layout, box);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "add_relative_income", m);
+		effect_text(ws, layout, box, "add_relative_income", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3430,7 +2204,7 @@ uint32_t ef_add_tax_relative_income(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_neutrality(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
-		text::localised_format_box(ws, layout, box, "make_neutral");
+		effect_text(ws, layout, box, "make_neutral");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3438,7 +2212,7 @@ uint32_t ef_neutrality(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_reduce_pop(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "pop_size", m);
+	effect_text(ws, layout, box, "pop_size", m);
 	text::add_space_to_layout_box(ws, layout, box);
 	display_value(text::fp_percentage{ trigger::read_float_from_payload(tval + 1) - 1.0f }, true, ws, layout, box);
 	text::close_layout_box(layout, box);
@@ -3447,7 +2221,7 @@ uint32_t ef_reduce_pop(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_reduce_pop_abs(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "pop_size", m);
+	effect_text(ws, layout, box, "pop_size", m);
 	text::add_space_to_layout_box(ws, layout, box);
 	display_value(-1 * trigger::read_int32_t_from_payload(tval + 1), true, ws, layout, box);
 
@@ -3459,7 +2233,7 @@ uint32_t ef_move_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, trigger::payload(tval[1]).prov_id);
-		text::localised_format_box(ws, layout, box, "move_pop_to", m);
+		effect_text(ws, layout, box, "move_pop_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3469,7 +2243,7 @@ uint32_t ef_pop_type(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.pop_type_get_name(trigger::payload(tval[1]).popt_id));
-		text::localised_format_box(ws, layout, box, "change_pop_type", m);
+		effect_text(ws, layout, box, "change_pop_type", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3481,7 +2255,7 @@ uint32_t ef_years_of_research(EFFECT_DISPLAY_PARAMS) {
 
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "research_points", m);
+		effect_text(ws, layout, box, "research_points", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(result), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3490,7 +2264,7 @@ uint32_t ef_years_of_research(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
-		text::localised_format_box(ws, layout, box, "years_of_research", m);
+		effect_text(ws, layout, box, "years_of_research", m);
 		text::close_layout_box(layout, box);
 		return 0;
 	}
@@ -3498,7 +2272,7 @@ uint32_t ef_years_of_research(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_prestige_factor_positive(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "prestige", m);
+	effect_text(ws, layout, box, "prestige", m);
 	text::add_space_to_layout_box(ws, layout, box);
 	display_value(text::fp_percentage{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
 	text::close_layout_box(layout, box);
@@ -3507,7 +2281,7 @@ uint32_t ef_prestige_factor_positive(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_prestige_factor_negative(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "prestige", m);
+	effect_text(ws, layout, box, "prestige", m);
 	text::add_space_to_layout_box(ws, layout, box);
 	display_value(text::fp_percentage{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
 	text::close_layout_box(layout, box);
@@ -3521,7 +2295,7 @@ uint32_t ef_military_reform(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::issue, opt.get_parent_reform().get_name());
 		text::add_to_substitution_map(m, text::variable_type::text, opt.get_name());
-		text::localised_format_box(ws, layout, box, "issue_change", m);
+		effect_text(ws, layout, box, "issue_change", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3534,7 +2308,7 @@ uint32_t ef_economic_reform(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::issue, opt.get_parent_reform().get_name());
 		text::add_to_substitution_map(m, text::variable_type::text, opt.get_name());
-		text::localised_format_box(ws, layout, box, "issue_change", m);
+		effect_text(ws, layout, box, "issue_change", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3544,7 +2318,7 @@ uint32_t ef_remove_random_military_reforms(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::value, int64_t(tval[1]));
-		text::localised_format_box(ws, layout, box, "remove_mil_reforms", m);
+		effect_text(ws, layout, box, "remove_mil_reforms", m);
 		text::close_layout_box(layout, box);
 	}
 	return tval[1];
@@ -3554,7 +2328,7 @@ uint32_t ef_remove_random_economic_reforms(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::value, int64_t(tval[1]));
-		text::localised_format_box(ws, layout, box, "remove_econ_reforms", m);
+		effect_text(ws, layout, box, "remove_econ_reforms", m);
 		text::close_layout_box(layout, box);
 	}
 	return tval[1];
@@ -3565,7 +2339,7 @@ uint32_t ef_add_crime(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.culture_definitions.crimes[trigger::payload(tval[1]).crm_id].name);
-		text::localised_format_box(ws, layout, box, "add_crime", m);
+		effect_text(ws, layout, box, "add_crime", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3574,7 +2348,7 @@ uint32_t ef_add_crime_none(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "remove_crime", m);
+		effect_text(ws, layout, box, "remove_crime", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3583,7 +2357,7 @@ uint32_t ef_nationalize(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "perform_nationalization", m);
+		effect_text(ws, layout, box, "perform_nationalization", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3593,7 +2367,7 @@ uint32_t ef_build_factory_in_capital_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.factory_type_get_name(trigger::payload(tval[1]).fac_id));
-		text::localised_format_box(ws, layout, box, "build_factory_in_capital", m);
+		effect_text(ws, layout, box, "build_factory_in_capital", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3603,7 +2377,7 @@ uint32_t ef_activate_technology(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.technology_get_name(trigger::payload(tval[1]).tech_id));
-		text::localised_format_box(ws, layout, box, "enable_technology", m);
+		effect_text(ws, layout, box, "enable_technology", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3613,7 +2387,7 @@ uint32_t ef_activate_invention(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.invention_get_name(trigger::payload(tval[1]).invt_id));
-		text::localised_format_box(ws, layout, box, "enable_invention", m);
+		effect_text(ws, layout, box, "enable_invention", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3622,7 +2396,7 @@ uint32_t ef_great_wars_enabled_yes(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "enable_great_wars", m);
+		effect_text(ws, layout, box, "enable_great_wars", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3631,7 +2405,7 @@ uint32_t ef_great_wars_enabled_no(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "disable_great_wars", m);
+		effect_text(ws, layout, box, "disable_great_wars", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3640,7 +2414,7 @@ uint32_t ef_world_wars_enabled_yes(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "enable_world_wars", m);
+		effect_text(ws, layout, box, "enable_world_wars", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3649,7 +2423,7 @@ uint32_t ef_world_wars_enabled_no(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "disable_world_wars", m);
+		effect_text(ws, layout, box, "disable_world_wars", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3661,16 +2435,16 @@ uint32_t ef_assimilate_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.culture_get_name(owner_c));
-		text::localised_format_box(ws, layout, box, "assimilate_province", m);
+		effect_text(ws, layout, box, "assimilate_province", m);
 		text::close_layout_box(layout, box);
 
 		return 0;
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		std::string t = text::produce_simple_string(ws, "owner_primary_culture");
+		std::string t = effect_words(ws, "owner_primary_culture");
 		text::add_to_substitution_map(m, text::variable_type::text, std::string_view{ t });
-		text::localised_format_box(ws, layout, box, "assimilate_province", m);
+		effect_text(ws, layout, box, "assimilate_province", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3682,16 +2456,16 @@ uint32_t ef_assimilate_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.culture_get_name(owner_c));
-		text::localised_format_box(ws, layout, box, "assimilate_province", m);
+		effect_text(ws, layout, box, "assimilate_province", m);
 		text::close_layout_box(layout, box);
 
 		return 0;
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		std::string t = text::produce_simple_string(ws, "owner_primary_culture");
+		std::string t = effect_words(ws, "owner_primary_culture");
 		text::add_to_substitution_map(m, text::variable_type::text, std::string_view{ t });
-		text::localised_format_box(ws, layout, box, "assimilate_province", m);
+		effect_text(ws, layout, box, "assimilate_province", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3703,16 +2477,16 @@ uint32_t ef_assimilate_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.culture_get_name(owner_c));
-		text::localised_format_box(ws, layout, box, "assimilate_pop", m);
+		effect_text(ws, layout, box, "assimilate_pop", m);
 		text::close_layout_box(layout, box);
 
 		return 0;
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		std::string t = text::produce_simple_string(ws, "owner_primary_culture");
+		std::string t = effect_words(ws, "owner_primary_culture");
 		text::add_to_substitution_map(m, text::variable_type::text, std::string_view{ t });
-		text::localised_format_box(ws, layout, box, "assimilate_pop", m);
+		effect_text(ws, layout, box, "assimilate_pop", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3720,7 +2494,7 @@ uint32_t ef_assimilate_pop(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_literacy(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "literacy", m);
+	effect_text(ws, layout, box, "literacy", m);
 	text::add_space_to_layout_box(ws, layout, box);
 	display_value(text::fp_percentage{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
 	text::close_layout_box(layout, box);
@@ -3729,14 +2503,14 @@ uint32_t ef_literacy(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_add_crisis_interest(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "add_crisis_interest", m);
+	effect_text(ws, layout, box, "add_crisis_interest", m);
 	text::close_layout_box(layout, box);
 	return 0;
 }
 uint32_t ef_flashpoint_tension(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "flashpoint_tension_label", m);
+	effect_text(ws, layout, box, "flashpoint_tension_label", m);
 	text::add_space_to_layout_box(ws, layout, box);
 	display_value(int64_t(trigger::read_float_from_payload(tval + 1)), true, ws, layout, box);
 	text::close_layout_box(layout, box);
@@ -3745,7 +2519,7 @@ uint32_t ef_flashpoint_tension(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_add_crisis_temperature(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "crisis_temperature_plain", m);
+	effect_text(ws, layout, box, "crisis_temperature_plain", m);
 	text::add_space_to_layout_box(ws, layout, box);
 	display_value(int64_t(trigger::read_float_from_payload(tval + 1)), true, ws, layout, box);
 	text::close_layout_box(layout, box);
@@ -3754,7 +2528,7 @@ uint32_t ef_add_crisis_temperature(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_consciousness(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "consciousness", m);
+	effect_text(ws, layout, box, "consciousness", m);
 	text::add_space_to_layout_box(ws, layout, box);
 	display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
 	text::close_layout_box(layout, box);
@@ -3763,7 +2537,7 @@ uint32_t ef_consciousness(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_militancy(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "militancy", m);
+	effect_text(ws, layout, box, "militancy", m);
 	text::add_space_to_layout_box(ws, layout, box);
 	display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, false, ws, layout, box);
 	text::close_layout_box(layout, box);
@@ -3772,7 +2546,7 @@ uint32_t ef_militancy(EFFECT_DISPLAY_PARAMS) {
 uint32_t ef_rgo_size(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
-	text::localised_format_box(ws, layout, box, "rgo_size", m);
+	effect_text(ws, layout, box, "rgo_size", m);
 	text::add_space_to_layout_box(ws, layout, box);
 	display_value(int64_t(trigger::payload(tval[1]).signed_value), false, ws, layout, box);
 	text::close_layout_box(layout, box);
@@ -3784,7 +2558,7 @@ uint32_t ef_fort(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, economy::province_building_type_get_level_text(type), m);
+		effect_text(ws, layout, box, economy::province_building_type_get_level_text(type), m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(amount), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3797,7 +2571,7 @@ uint32_t ef_naval_base(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, economy::province_building_type_get_level_text(type), m);
+		effect_text(ws, layout, box, economy::province_building_type_get_level_text(type), m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(amount), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3808,35 +2582,35 @@ uint32_t ef_trigger_revolt_nation(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "trigger_every_revolt", m);
+		effect_text(ws, layout, box, "trigger_every_revolt", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).reb_id) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.rebel_type_get_name(trigger::payload(tval[1]).reb_id));
-		text::localised_format_box(ws, layout, box, "of_type", m);
+		effect_text(ws, layout, box, "of_type", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[2]).cul_id) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.culture_get_name(trigger::payload(tval[2]).cul_id));
-		text::localised_format_box(ws, layout, box, "where_culture_is", m);
+		effect_text(ws, layout, box, "where_culture_is", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[3]).rel_id) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.religion_get_name(trigger::payload(tval[3]).rel_id));
-		text::localised_format_box(ws, layout, box, "where_religion_is", m);
+		effect_text(ws, layout, box, "where_religion_is", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[4]).ideo_id) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[4]).ideo_id));
-		text::localised_format_box(ws, layout, box, "where_ideology_is", m);
+		effect_text(ws, layout, box, "where_ideology_is", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -3853,7 +2627,7 @@ uint32_t ef_diplomatic_influence(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "diplomatic_influence_with", m);
+		effect_text(ws, layout, box, "diplomatic_influence_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[2]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3865,7 +2639,7 @@ uint32_t ef_diplomatic_influence_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "diplomatic_influence_with", m);
+		effect_text(ws, layout, box, "diplomatic_influence_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3877,7 +2651,7 @@ uint32_t ef_diplomatic_influence_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "diplomatic_influence_with", m);
+		effect_text(ws, layout, box, "diplomatic_influence_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3889,7 +2663,7 @@ uint32_t ef_diplomatic_influence_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "diplomatic_influence_with", m);
+		effect_text(ws, layout, box, "diplomatic_influence_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3901,7 +2675,7 @@ uint32_t ef_diplomatic_influence_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "diplomatic_influence_with", m);
+		effect_text(ws, layout, box, "diplomatic_influence_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3914,7 +2688,7 @@ uint32_t ef_relation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "relations_with", m);
+		effect_text(ws, layout, box, "relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[2]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3926,7 +2700,7 @@ uint32_t ef_relation_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "relations_with", m);
+		effect_text(ws, layout, box, "relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3938,7 +2712,7 @@ uint32_t ef_relation_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "relations_with", m);
+		effect_text(ws, layout, box, "relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3950,7 +2724,7 @@ uint32_t ef_relation_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "relations_with", m);
+		effect_text(ws, layout, box, "relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3962,7 +2736,7 @@ uint32_t ef_relation_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "relations_with", m);
+		effect_text(ws, layout, box, "relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -3974,7 +2748,7 @@ uint32_t ef_add_province_modifier(EFFECT_DISPLAY_PARAMS) {
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
 	text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + trigger::payload(tval[2]).signed_value);
-	text::localised_format_box(ws, layout, box, "add_modifier_until", m);
+	effect_text(ws, layout, box, "add_modifier_until", m);
 	text::close_layout_box(layout, box);
 	modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
 	return 0;
@@ -3983,7 +2757,7 @@ uint32_t ef_add_province_modifier_no_duration(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
-	text::localised_format_box(ws, layout, box, "add_modifier", m);
+	effect_text(ws, layout, box, "add_modifier", m);
 	text::close_layout_box(layout, box);
 	modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
 	return 0;
@@ -3993,7 +2767,7 @@ uint32_t ef_add_country_modifier(EFFECT_DISPLAY_PARAMS) {
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
 	text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + trigger::payload(tval[2]).signed_value);
-	text::localised_format_box(ws, layout, box, "add_modifier_until", m);
+	effect_text(ws, layout, box, "add_modifier_until", m);
 	text::close_layout_box(layout, box);
 	modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
 	return 0;
@@ -4002,7 +2776,7 @@ uint32_t ef_add_country_modifier_no_duration(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
-	text::localised_format_box(ws, layout, box, "add_modifier", m);
+	effect_text(ws, layout, box, "add_modifier", m);
 	text::close_layout_box(layout, box);
 	modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
 	return 0;
@@ -4019,7 +2793,7 @@ uint32_t ef_casus_belli_tag(EFFECT_DISPLAY_PARAMS) {
 		text::add_to_substitution_map(m, text::variable_type::text, target);
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4033,7 +2807,7 @@ uint32_t ef_casus_belli_int(EFFECT_DISPLAY_PARAMS) {
 		text::add_to_substitution_map(m, text::variable_type::text, holder);
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4047,7 +2821,7 @@ uint32_t ef_casus_belli_this_nation(EFFECT_DISPLAY_PARAMS) {
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4061,7 +2835,7 @@ uint32_t ef_casus_belli_this_state(EFFECT_DISPLAY_PARAMS) {
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4075,7 +2849,7 @@ uint32_t ef_casus_belli_this_province(EFFECT_DISPLAY_PARAMS) {
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4089,7 +2863,7 @@ uint32_t ef_casus_belli_this_pop(EFFECT_DISPLAY_PARAMS) {
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4103,7 +2877,7 @@ uint32_t ef_casus_belli_from_nation(EFFECT_DISPLAY_PARAMS) {
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4117,7 +2891,7 @@ uint32_t ef_casus_belli_from_province(EFFECT_DISPLAY_PARAMS) {
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_months" : "add_cb_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4133,8 +2907,9 @@ uint32_t ef_add_casus_belli_tag(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
+		add_target_nation_to_map(m, primary_slot);
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4147,8 +2922,9 @@ uint32_t ef_add_casus_belli_int(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, holder);
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
+		add_target_nation_to_map(m, primary_slot);
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4161,8 +2937,9 @@ uint32_t ef_add_casus_belli_this_nation(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
+		add_target_nation_to_map(m, primary_slot);
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4175,8 +2952,9 @@ uint32_t ef_add_casus_belli_this_state(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
+		add_target_nation_to_map(m, primary_slot);
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4189,8 +2967,9 @@ uint32_t ef_add_casus_belli_this_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
+		add_target_nation_to_map(m, primary_slot);
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4203,8 +2982,9 @@ uint32_t ef_add_casus_belli_this_pop(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
+		add_target_nation_to_map(m, primary_slot);
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4217,8 +2997,9 @@ uint32_t ef_add_casus_belli_from_nation(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
+		add_target_nation_to_map(m, primary_slot);
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4231,8 +3012,9 @@ uint32_t ef_add_casus_belli_from_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
+		add_target_nation_to_map(m, primary_slot);
 		text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + 31 * months);
-		text::localised_format_box(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
+		effect_text(ws, layout, box, months != 0 ? "add_cb_reversed_months" : "add_cb_reversed_no_months", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4247,7 +3029,8 @@ uint32_t ef_remove_casus_belli_tag(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb", m);
+		add_target_nation_to_map(m, primary_slot);
+		effect_text(ws, layout, box, "remove_cb", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4259,7 +3042,8 @@ uint32_t ef_remove_casus_belli_int(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, holder);
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb", m);
+		add_target_nation_to_map(m, primary_slot);
+		effect_text(ws, layout, box, "remove_cb", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4271,7 +3055,8 @@ uint32_t ef_remove_casus_belli_this_nation(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb", m);
+		add_target_nation_to_map(m, primary_slot);
+		effect_text(ws, layout, box, "remove_cb", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4283,7 +3068,8 @@ uint32_t ef_remove_casus_belli_this_state(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb", m);
+		add_target_nation_to_map(m, primary_slot);
+		effect_text(ws, layout, box, "remove_cb", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4295,7 +3081,8 @@ uint32_t ef_remove_casus_belli_this_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb", m);
+		add_target_nation_to_map(m, primary_slot);
+		effect_text(ws, layout, box, "remove_cb", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4307,7 +3094,8 @@ uint32_t ef_remove_casus_belli_this_pop(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb", m);
+		add_target_nation_to_map(m, primary_slot);
+		effect_text(ws, layout, box, "remove_cb", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4319,7 +3107,8 @@ uint32_t ef_remove_casus_belli_from_nation(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb", m);
+		add_target_nation_to_map(m, primary_slot);
+		effect_text(ws, layout, box, "remove_cb", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4331,7 +3120,8 @@ uint32_t ef_remove_casus_belli_from_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb", m);
+		add_target_nation_to_map(m, primary_slot);
+		effect_text(ws, layout, box, "remove_cb", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4346,7 +3136,7 @@ uint32_t ef_this_remove_casus_belli_tag(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb_reversed", m);
+		effect_text(ws, layout, box, "remove_cb_reversed", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4358,7 +3148,7 @@ uint32_t ef_this_remove_casus_belli_int(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, holder);
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb_reversed", m);
+		effect_text(ws, layout, box, "remove_cb_reversed", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4370,7 +3160,7 @@ uint32_t ef_this_remove_casus_belli_this_nation(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb_reversed", m);
+		effect_text(ws, layout, box, "remove_cb_reversed", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4382,7 +3172,7 @@ uint32_t ef_this_remove_casus_belli_this_state(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb_reversed", m);
+		effect_text(ws, layout, box, "remove_cb_reversed", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4394,7 +3184,7 @@ uint32_t ef_this_remove_casus_belli_this_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb_reversed", m);
+		effect_text(ws, layout, box, "remove_cb_reversed", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4406,7 +3196,7 @@ uint32_t ef_this_remove_casus_belli_this_pop(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb_reversed", m);
+		effect_text(ws, layout, box, "remove_cb_reversed", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4418,7 +3208,7 @@ uint32_t ef_this_remove_casus_belli_from_nation(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb_reversed", m);
+		effect_text(ws, layout, box, "remove_cb_reversed", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4430,7 +3220,7 @@ uint32_t ef_this_remove_casus_belli_from_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::name, ws.world.cb_type_get_name(type));
-		text::localised_format_box(ws, layout, box, "remove_cb_reversed", m);
+		effect_text(ws, layout, box, "remove_cb_reversed", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4440,7 +3230,12 @@ uint32_t ef_add_truce_tag(EFFECT_DISPLAY_PARAMS) {
 	auto target = ws.world.national_identity_get_nation_from_identity_holder(trigger::payload(tval[1]).tag_id);
 	if(!target)
 		return 0;
-	text::add_line(ws, layout, "att_truce_with", text::variable_type::text, target, text::variable_type::y, ws.current_date + int32_t(tval[2] * 30.5), indentation);
+	auto box = text::open_layout_box(layout, indentation);
+	text::substitution_map m;
+	text::add_to_substitution_map(m, text::variable_type::text, target);
+	text::add_to_substitution_map(m, text::variable_type::y, ws.current_date + int32_t(tval[2] * 30.5));
+	effect_text(ws, layout, box, "att_truce_with", m);
+	text::close_layout_box(layout, box);
 	return 0;
 }
 uint32_t ef_add_truce_this_nation(EFFECT_DISPLAY_PARAMS) {
@@ -4449,7 +3244,7 @@ uint32_t ef_add_truce_this_nation(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::y, ws.current_date + int32_t(tval[1] * 30.5));
-		text::localised_format_box(ws, layout, box, "att_truce_with", m);
+		effect_text(ws, layout, box, "att_truce_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4460,7 +3255,7 @@ uint32_t ef_add_truce_this_state(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::y, ws.current_date + int32_t(tval[1] * 30.5));
-		text::localised_format_box(ws, layout, box, "att_truce_with", m);
+		effect_text(ws, layout, box, "att_truce_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4471,7 +3266,7 @@ uint32_t ef_add_truce_this_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::y, ws.current_date + int32_t(tval[1] * 30.5));
-		text::localised_format_box(ws, layout, box, "att_truce_with", m);
+		effect_text(ws, layout, box, "att_truce_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4482,7 +3277,7 @@ uint32_t ef_add_truce_this_pop(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::y, ws.current_date + int32_t(tval[1] * 30.5));
-		text::localised_format_box(ws, layout, box, "att_truce_with", m);
+		effect_text(ws, layout, box, "att_truce_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4493,7 +3288,7 @@ uint32_t ef_add_truce_from_nation(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::y, ws.current_date + int32_t(tval[1] * 30.5));
-		text::localised_format_box(ws, layout, box, "att_truce_with", m);
+		effect_text(ws, layout, box, "att_truce_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -4504,13 +3299,15 @@ uint32_t ef_add_truce_from_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
 		text::add_to_substitution_map(m, text::variable_type::y, ws.current_date + int32_t(tval[1] * 30.5));
-		text::localised_format_box(ws, layout, box, "att_truce_with", m);
+		effect_text(ws, layout, box, "att_truce_with", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_call_allies(EFFECT_DISPLAY_PARAMS) {
-	text::add_line(ws, layout, "att_call_allies_effect");
+	auto box = text::open_layout_box(layout, indentation);
+	effect_text(ws, layout, box, "att_call_allies_effect");
+	text::close_layout_box(layout, box);
 	return 0;
 }
 
@@ -4518,7 +3315,7 @@ uint32_t ef_ruling_party_this(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.nation_get_ruling_party(trigger::to_nation(this_slot)).get_ideology().get_name());
-	text::localised_format_box(ws, layout, box, "change_ruling_party", m);
+	effect_text(ws, layout, box, "change_ruling_party", m);
 	text::close_layout_box(layout, box);
 	return 0;
 }
@@ -4526,7 +3323,7 @@ uint32_t ef_ruling_party_from(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.nation_get_ruling_party(trigger::to_nation(from_slot)).get_ideology().get_name());
-	text::localised_format_box(ws, layout, box, "change_ruling_party", m);
+	effect_text(ws, layout, box, "change_ruling_party", m);
 	text::close_layout_box(layout, box);
 	return 0;
 }
@@ -4539,28 +3336,28 @@ uint32_t ef_war_tag(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[5]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[6]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[7]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[2]).cb_id) {
@@ -4568,21 +3365,21 @@ uint32_t ef_war_tag(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[2]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[3]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[4]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -4593,28 +3390,28 @@ uint32_t ef_war_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -4622,21 +3419,21 @@ uint32_t ef_war_this_nation(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -4647,28 +3444,28 @@ uint32_t ef_war_this_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -4676,21 +3473,21 @@ uint32_t ef_war_this_state(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -4701,28 +3498,28 @@ uint32_t ef_war_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -4730,21 +3527,21 @@ uint32_t ef_war_this_province(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -4755,28 +3552,28 @@ uint32_t ef_war_this_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -4784,21 +3581,21 @@ uint32_t ef_war_this_pop(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -4809,28 +3606,28 @@ uint32_t ef_war_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -4838,21 +3635,21 @@ uint32_t ef_war_from_nation(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -4863,28 +3660,28 @@ uint32_t ef_war_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -4892,21 +3689,21 @@ uint32_t ef_war_from_province(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -4920,34 +3717,34 @@ uint32_t ef_war_no_ally_tag(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "attacker_no_allies", m);
+		effect_text(ws, layout, box, "attacker_no_allies", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[5]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[6]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[7]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[2]).cb_id) {
@@ -4955,21 +3752,21 @@ uint32_t ef_war_no_ally_tag(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[2]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[3]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[4]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -4980,34 +3777,34 @@ uint32_t ef_war_no_ally_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "attacker_no_allies", m);
+		effect_text(ws, layout, box, "attacker_no_allies", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -5015,21 +3812,21 @@ uint32_t ef_war_no_ally_this_nation(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+			effect_text(ws, layout, box, "attacker_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -5040,34 +3837,34 @@ uint32_t ef_war_no_ally_this_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_state(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "attacker_no_allies", m);
+		effect_text(ws, layout, box, "attacker_no_allies", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -5075,21 +3872,21 @@ uint32_t ef_war_no_ally_this_state(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -5100,34 +3897,34 @@ uint32_t ef_war_no_ally_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "attacker_no_allies", m);
+		effect_text(ws, layout, box, "attacker_no_allies", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -5135,21 +3932,21 @@ uint32_t ef_war_no_ally_this_province(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -5160,34 +3957,34 @@ uint32_t ef_war_no_ally_this_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_pop(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "attacker_no_allies", m);
+		effect_text(ws, layout, box, "attacker_no_allies", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -5195,21 +3992,21 @@ uint32_t ef_war_no_ally_this_pop(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -5220,34 +4017,34 @@ uint32_t ef_war_no_ally_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "attacker_no_allies", m);
+		effect_text(ws, layout, box, "attacker_no_allies", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -5255,21 +4052,21 @@ uint32_t ef_war_no_ally_from_nation(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -5280,34 +4077,34 @@ uint32_t ef_war_no_ally_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "declare_war_on", m);
+		effect_text(ws, layout, box, "declare_war_on", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "attacker_no_allies", m);
+		effect_text(ws, layout, box, "attacker_no_allies", m);
 		text::close_layout_box(layout, box);
 	}
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[4]).cb_id));
-		text::localised_format_box(ws, layout, box, "attacker_wg_label", m);
+		effect_text(ws, layout, box, "attacker_wg_label", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[5]).prov_id); si) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, si);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(auto t = trigger::payload(tval[6]).tag_id; t) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, t);
-		text::localised_format_box(ws, layout, box, "for_text", m);
+		effect_text(ws, layout, box, "for_text", m);
 		text::close_layout_box(layout, box);
 	}
 	if(trigger::payload(tval[1]).cb_id) {
@@ -5315,51 +4112,57 @@ uint32_t ef_war_no_ally_from_province(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.world.cb_type_get_name(trigger::payload(tval[1]).cb_id));
-			text::localised_format_box(ws, layout, box, "defender_wg_label", m);
+			effect_text(ws, layout, box, "defender_wg_label", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto si = ws.world.province_get_state_membership(trigger::payload(tval[2]).prov_id); si) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, si);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 		if(auto t = trigger::payload(tval[3]).tag_id; t) {
 			auto box = text::open_layout_box(layout, indentation + indentation_amount);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, t);
-			text::localised_format_box(ws, layout, box, "for_text", m);
+			effect_text(ws, layout, box, "for_text", m);
 			text::close_layout_box(layout, box);
 		}
 	}
 	return 0;
 }
 uint32_t ef_country_event_this_nation(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id));
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1, primary_slot, this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::nation});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_immediate_this_nation(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id));
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1, primary_slot, this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::nation});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_province_event_this_nation(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5369,12 +4172,14 @@ uint32_t ef_province_event_this_nation(EFFECT_DISPLAY_PARAMS) {
 		populate_event_submap(ws, m, event::pending_human_p_event {r_lo, r_hi + 1,
 			this_slot, ws.current_date, trigger::payload(tval[1]).pev_id, trigger::to_prov(primary_slot), event::slot_type::nation});
 
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_province_event_immediate_this_nation(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5382,36 +4187,42 @@ uint32_t ef_province_event_immediate_this_nation(EFFECT_DISPLAY_PARAMS) {
 				ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id));
 		populate_event_submap(ws, m, event::pending_human_p_event {r_lo, r_hi + 1,
 			this_slot, ws.current_date, trigger::payload(tval[1]).pev_id, trigger::to_prov(primary_slot), event::slot_type::nation});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_this_state(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id));
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1, primary_slot, this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::state});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_immediate_this_state(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id));
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1, primary_slot, this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::state});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_province_event_this_state(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5419,12 +4230,14 @@ uint32_t ef_province_event_this_state(EFFECT_DISPLAY_PARAMS) {
 				ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id));
 		populate_event_submap(ws, m, event::pending_human_p_event {r_lo, r_hi + 1,
 			this_slot, ws.current_date, trigger::payload(tval[1]).pev_id, trigger::to_prov(primary_slot), event::slot_type::state});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_province_event_immediate_this_state(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5432,36 +4245,42 @@ uint32_t ef_province_event_immediate_this_state(EFFECT_DISPLAY_PARAMS) {
 				ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id));
 		populate_event_submap(ws, m, event::pending_human_p_event {r_lo, r_hi + 1,
 			this_slot, ws.current_date, trigger::payload(tval[1]).pev_id, trigger::to_prov(primary_slot), event::slot_type::state});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_this_province(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id));
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1, primary_slot, this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::province});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_immediate_this_province(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id));
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1, primary_slot, this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::province});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_province_event_this_province(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5469,12 +4288,14 @@ uint32_t ef_province_event_this_province(EFFECT_DISPLAY_PARAMS) {
 				ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id));
 		populate_event_submap(ws, m, event::pending_human_p_event {r_lo, r_hi + 1,
 			this_slot, ws.current_date, trigger::payload(tval[1]).pev_id, trigger::to_prov(primary_slot), event::slot_type::province});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_province_event_immediate_this_province(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5482,36 +4303,42 @@ uint32_t ef_province_event_immediate_this_province(EFFECT_DISPLAY_PARAMS) {
 				ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id));
 		populate_event_submap(ws, m, event::pending_human_p_event {r_lo, r_hi + 1,
 			this_slot, ws.current_date, trigger::payload(tval[1]).pev_id, trigger::to_prov(primary_slot), event::slot_type::province});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_this_pop(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id));
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1, primary_slot, this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::pop});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_immediate_this_pop(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id));
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1, primary_slot, this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::pop});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_province_event_this_pop(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5519,12 +4346,14 @@ uint32_t ef_province_event_this_pop(EFFECT_DISPLAY_PARAMS) {
 				ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id));
 		populate_event_submap(ws, m, event::pending_human_p_event {r_lo, r_hi + 1,
 			this_slot, ws.current_date, trigger::payload(tval[1]).pev_id, trigger::to_prov(primary_slot), event::slot_type::pop});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_province_event_immediate_this_pop(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5532,12 +4361,14 @@ uint32_t ef_province_event_immediate_this_pop(EFFECT_DISPLAY_PARAMS) {
 				ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id));
 		populate_event_submap(ws, m, event::pending_human_p_event {r_lo, r_hi + 1,
 			this_slot, ws.current_date, trigger::payload(tval[1]).pev_id, trigger::to_prov(primary_slot), event::slot_type::pop});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_province_this_nation(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5546,12 +4377,14 @@ uint32_t ef_country_event_province_this_nation(EFFECT_DISPLAY_PARAMS) {
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1,
 			trigger::to_generic(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot))),
 			this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::nation});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_immediate_province_this_nation(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5560,12 +4393,14 @@ uint32_t ef_country_event_immediate_province_this_nation(EFFECT_DISPLAY_PARAMS) 
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1,
 			trigger::to_generic(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot))),
 			this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::nation});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_province_this_state(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5574,12 +4409,14 @@ uint32_t ef_country_event_province_this_state(EFFECT_DISPLAY_PARAMS) {
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1,
 			trigger::to_generic(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot))),
 			this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::state});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_immediate_province_this_state(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5588,12 +4425,14 @@ uint32_t ef_country_event_immediate_province_this_state(EFFECT_DISPLAY_PARAMS) {
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1,
 			trigger::to_generic(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot))),
 			this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::state});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_province_this_province(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5602,12 +4441,14 @@ uint32_t ef_country_event_province_this_province(EFFECT_DISPLAY_PARAMS) {
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1,
 			trigger::to_generic(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot))),
 			this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::province});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_immediate_province_this_province(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.national_event_get_name(trigger::payload(tval[1]).nev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5616,12 +4457,14 @@ uint32_t ef_country_event_immediate_province_this_province(EFFECT_DISPLAY_PARAMS
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1,
 			trigger::to_generic(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot))),
 			this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::province});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_province_this_pop(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5630,12 +4473,14 @@ uint32_t ef_country_event_province_this_pop(EFFECT_DISPLAY_PARAMS) {
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1,
 			trigger::to_generic(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot))),
 			this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::pop});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
 }
 uint32_t ef_country_event_immediate_province_this_pop(EFFECT_DISPLAY_PARAMS) {
+	if(!ws.key_is_localized(ws.world.provincial_event_get_name(trigger::payload(tval[1]).pev_id)))
+		return 0;
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
@@ -5644,7 +4489,7 @@ uint32_t ef_country_event_immediate_province_this_pop(EFFECT_DISPLAY_PARAMS) {
 		populate_event_submap(ws, m, event::pending_human_n_event {r_lo, r_hi + 1,
 			trigger::to_generic(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(primary_slot))),
 			this_slot, ws.current_date, trigger::payload(tval[1]).nev_id, trigger::to_nation(primary_slot), event::slot_type::nation, event::slot_type::pop});
-		text::localised_format_box(ws, layout, box, "event_fires", m);
+		event_text(ws, layout, box, tval, m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5654,7 +4499,7 @@ uint32_t ef_sub_unit_int(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "no_effect", m);
+		effect_text(ws, layout, box, "no_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5663,7 +4508,7 @@ uint32_t ef_sub_unit_this(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "no_effect", m);
+		effect_text(ws, layout, box, "no_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5672,7 +4517,7 @@ uint32_t ef_sub_unit_from(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "no_effect", m);
+		effect_text(ws, layout, box, "no_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5681,7 +4526,7 @@ uint32_t ef_sub_unit_current(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "no_effect", m);
+		effect_text(ws, layout, box, "no_effect", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5693,7 +4538,7 @@ uint32_t ef_set_variable(EFFECT_DISPLAY_PARAMS) {
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.national_definitions.variable_names[trigger::payload(tval[1]).natv_id]);
 		text::add_to_substitution_map(m, text::variable_type::value, text::fp_one_place{ trigger::read_float_from_payload(tval + 2) });
-		text::localised_format_box(ws, layout, box, "set_national_variable_to", m);
+		effect_text(ws, layout, box, "set_national_variable_to", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5706,7 +4551,7 @@ uint32_t ef_change_variable(EFFECT_DISPLAY_PARAMS) {
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.national_definitions.variable_names[trigger::payload(tval[1]).natv_id]);
 		text::add_to_substitution_map(m, text::variable_type::value, text::fp_one_place{ amount });
-		text::localised_format_box(ws, layout, box, "increase_national_variable_by", m);
+		effect_text(ws, layout, box, "increase_national_variable_by", m);
 		text::close_layout_box(layout, box);
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
@@ -5714,7 +4559,7 @@ uint32_t ef_change_variable(EFFECT_DISPLAY_PARAMS) {
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.national_definitions.variable_names[trigger::payload(tval[1]).natv_id]);
 		text::add_to_substitution_map(m, text::variable_type::value, text::fp_one_place{ -amount });
-		text::localised_format_box(ws, layout, box, "decrease_national_variable_by", m);
+		effect_text(ws, layout, box, "decrease_national_variable_by", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5724,7 +4569,7 @@ uint32_t ef_ideology(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -5736,7 +4581,7 @@ uint32_t ef_upper_house(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "uh_support_for_blank", m);
+		effect_text(ws, layout, box, "uh_support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -5752,7 +4597,7 @@ uint32_t ef_scaled_militancy_issue(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_support", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5766,7 +4611,7 @@ uint32_t ef_scaled_militancy_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_ideology", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5778,7 +4623,7 @@ uint32_t ef_scaled_militancy_unemployment(EFFECT_DISPLAY_PARAMS) {
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, false, ws, layout, box);
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
-		text::localised_format_box(ws, layout, box, "scaled_unemployment");
+		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5792,7 +4637,7 @@ uint32_t ef_scaled_consciousness_issue(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_support", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5806,7 +4651,7 @@ uint32_t ef_scaled_consciousness_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_ideology", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5818,7 +4663,7 @@ uint32_t ef_scaled_consciousness_unemployment(EFFECT_DISPLAY_PARAMS) {
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
-		text::localised_format_box(ws, layout, box, "scaled_unemployment");
+		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5832,7 +4677,7 @@ uint32_t ef_scaled_militancy_nation_issue(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_support", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5846,7 +4691,7 @@ uint32_t ef_scaled_militancy_nation_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_ideology", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5858,7 +4703,7 @@ uint32_t ef_scaled_militancy_nation_unemployment(EFFECT_DISPLAY_PARAMS) {
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, false, ws, layout, box);
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
-		text::localised_format_box(ws, layout, box, "scaled_unemployment");
+		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5872,7 +4717,7 @@ uint32_t ef_scaled_consciousness_nation_issue(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_support", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5886,7 +4731,7 @@ uint32_t ef_scaled_consciousness_nation_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_ideology", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5898,7 +4743,7 @@ uint32_t ef_scaled_consciousness_nation_unemployment(EFFECT_DISPLAY_PARAMS) {
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
-		text::localised_format_box(ws, layout, box, "scaled_unemployment");
+		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5912,7 +4757,7 @@ uint32_t ef_scaled_militancy_state_issue(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_support", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5926,7 +4771,7 @@ uint32_t ef_scaled_militancy_state_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_ideology", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5938,7 +4783,7 @@ uint32_t ef_scaled_militancy_state_unemployment(EFFECT_DISPLAY_PARAMS) {
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, false, ws, layout, box);
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
-		text::localised_format_box(ws, layout, box, "scaled_unemployment");
+		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5952,7 +4797,7 @@ uint32_t ef_scaled_consciousness_state_issue(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_support", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5966,7 +4811,7 @@ uint32_t ef_scaled_consciousness_state_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_ideology", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5978,7 +4823,7 @@ uint32_t ef_scaled_consciousness_state_unemployment(EFFECT_DISPLAY_PARAMS) {
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
-		text::localised_format_box(ws, layout, box, "scaled_unemployment");
+		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -5992,7 +4837,7 @@ uint32_t ef_scaled_militancy_province_issue(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_support", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6006,7 +4851,7 @@ uint32_t ef_scaled_militancy_province_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_ideology", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6018,7 +4863,7 @@ uint32_t ef_scaled_militancy_province_unemployment(EFFECT_DISPLAY_PARAMS) {
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, false, ws, layout, box);
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
-		text::localised_format_box(ws, layout, box, "scaled_unemployment");
+		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6032,7 +4877,7 @@ uint32_t ef_scaled_consciousness_province_issue(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_support", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6046,7 +4891,7 @@ uint32_t ef_scaled_consciousness_province_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "scaled_support", m);
+		effect_text(ws, layout, box, "scaled_ideology", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6058,7 +4903,7 @@ uint32_t ef_scaled_consciousness_province_unemployment(EFFECT_DISPLAY_PARAMS) {
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
 		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
-		text::localised_format_box(ws, layout, box, "scaled_unemployment");
+		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6077,7 +4922,7 @@ uint32_t ef_variable_good_name(EFFECT_DISPLAY_PARAMS) {
 
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.commodity_get_name(trigger::payload(tval[1]).com_id));
-		text::localised_format_box(ws, layout, box, "stockpile_of", m);
+		effect_text(ws, layout, box, "stockpile_of", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6095,7 +4940,7 @@ uint32_t ef_variable_good_name_province(EFFECT_DISPLAY_PARAMS) {
 
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.commodity_get_name(trigger::payload(tval[1]).com_id));
-		text::localised_format_box(ws, layout, box, "stockpile_of", m);
+		effect_text(ws, layout, box, "stockpile_of", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6104,7 +4949,7 @@ uint32_t ef_define_general(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "create_general", m);
+		effect_text(ws, layout, box, "create_general", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6113,7 +4958,7 @@ uint32_t ef_define_admiral(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "create_admiral", m);
+		effect_text(ws, layout, box, "create_admiral", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6123,7 +4968,7 @@ uint32_t ef_dominant_issue(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6135,7 +4980,7 @@ uint32_t ef_dominant_issue_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6152,10 +4997,10 @@ uint32_t ef_add_war_goal(EFFECT_DISPLAY_PARAMS) {
 		if(primary_slot != -1)
 			text::add_to_substitution_map(m, text::variable_type::nation, trigger::to_nation(primary_slot));
 		else {
-			t = text::produce_simple_string(ws, "this_nation");
+			t = effect_words(ws, "this_nation");
 			text::add_to_substitution_map(m, text::variable_type::nation, std::string_view{ t });
 		}
-		text::localised_format_box(ws, layout, box, "add_war_goal", m);
+		effect_text(ws, layout, box, "add_war_goal", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6166,7 +5011,7 @@ uint32_t ef_move_issue_percentage_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ -amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6175,7 +5020,7 @@ uint32_t ef_move_issue_percentage_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[2]).opt_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6188,7 +5033,7 @@ uint32_t ef_move_issue_percentage_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ -amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6197,7 +5042,7 @@ uint32_t ef_move_issue_percentage_state(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[2]).opt_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6210,7 +5055,7 @@ uint32_t ef_move_issue_percentage_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ -amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6219,7 +5064,7 @@ uint32_t ef_move_issue_percentage_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[2]).opt_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6232,7 +5077,7 @@ uint32_t ef_move_issue_percentage_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ -amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6241,7 +5086,7 @@ uint32_t ef_move_issue_percentage_pop(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[2]).opt_id));
-		text::localised_format_box(ws, layout, box, "support_for_blank", m);
+		effect_text(ws, layout, box, "support_for_blank", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6254,7 +5099,7 @@ uint32_t ef_party_loyalty_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
-		text::localised_format_box(ws, layout, box, "blank_loyalty", m);
+		effect_text(ws, layout, box, "blank_loyalty", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6272,7 +5117,7 @@ uint32_t ef_party_loyalty(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[2]).ideo_id));
-		text::localised_format_box(ws, layout, box, "blank_loyalty", m);
+		effect_text(ws, layout, box, "blank_loyalty", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(text::fp_percentage{ amount }, true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6283,7 +5128,7 @@ uint32_t ef_build_railway_in_capital_yes_whole_state_yes_limit(EFFECT_DISPLAY_PA
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "railroad_in_capital_state", m);
+		effect_text(ws, layout, box, "railroad_in_capital_state", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6292,7 +5137,7 @@ uint32_t ef_build_railway_in_capital_yes_whole_state_no_limit(EFFECT_DISPLAY_PAR
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "railroad_in_capital_state", m);
+		effect_text(ws, layout, box, "railroad_in_capital_state", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6301,7 +5146,7 @@ uint32_t ef_build_railway_in_capital_no_whole_state_yes_limit(EFFECT_DISPLAY_PAR
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "railroad_in_capital", m);
+		effect_text(ws, layout, box, "railroad_in_capital", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6310,7 +5155,7 @@ uint32_t ef_build_railway_in_capital_no_whole_state_no_limit(EFFECT_DISPLAY_PARA
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "railroad_in_capital", m);
+		effect_text(ws, layout, box, "railroad_in_capital", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6319,7 +5164,7 @@ uint32_t ef_build_fort_in_capital_yes_whole_state_yes_limit(EFFECT_DISPLAY_PARAM
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "fort_in_capital_state", m);
+		effect_text(ws, layout, box, "fort_in_capital_state", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6328,7 +5173,7 @@ uint32_t ef_build_fort_in_capital_yes_whole_state_no_limit(EFFECT_DISPLAY_PARAMS
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "fort_in_capital_state", m);
+		effect_text(ws, layout, box, "fort_in_capital_state", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6337,7 +5182,7 @@ uint32_t ef_build_fort_in_capital_no_whole_state_yes_limit(EFFECT_DISPLAY_PARAMS
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "fort_in_capital", m);
+		effect_text(ws, layout, box, "fort_in_capital", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6346,7 +5191,7 @@ uint32_t ef_build_fort_in_capital_no_whole_state_no_limit(EFFECT_DISPLAY_PARAMS)
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "fort_in_capital", m);
+		effect_text(ws, layout, box, "fort_in_capital", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6356,7 +5201,7 @@ uint32_t ef_relation_reb(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_rebel(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "relations_with", m);
+		effect_text(ws, layout, box, "relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6368,7 +5213,7 @@ uint32_t ef_variable_tech_name_yes(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.technology_get_name(trigger::payload(tval[1]).tech_id));
-		text::localised_format_box(ws, layout, box, "enable_blank", m);
+		effect_text(ws, layout, box, "enable_blank", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6378,7 +5223,7 @@ uint32_t ef_variable_tech_name_no(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.technology_get_name(trigger::payload(tval[1]).tech_id));
-		text::localised_format_box(ws, layout, box, "disable_blank", m);
+		effect_text(ws, layout, box, "disable_blank", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6388,7 +5233,7 @@ uint32_t ef_variable_invention_name_yes(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.invention_get_name(trigger::payload(tval[1]).invt_id));
-		text::localised_format_box(ws, layout, box, "enable_blank", m);
+		effect_text(ws, layout, box, "enable_blank", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6398,7 +5243,7 @@ uint32_t ef_variable_invention_name_no(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.invention_get_name(trigger::payload(tval[1]).invt_id));
-		text::localised_format_box(ws, layout, box, "disable_blank", m);
+		effect_text(ws, layout, box, "disable_blank", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6409,7 +5254,7 @@ uint32_t ef_set_country_flag_province(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text,
 				ws.national_definitions.flag_variable_names[trigger::payload(tval[1]).natf_id]);
-		text::localised_format_box(ws, layout, box, "o_set_national_flag", m);
+		effect_text(ws, layout, box, "o_set_national_flag", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6419,7 +5264,7 @@ uint32_t ef_add_country_modifier_province(EFFECT_DISPLAY_PARAMS) {
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
 	text::add_to_substitution_map(m, text::variable_type::date, ws.current_date + trigger::payload(tval[2]).signed_value);
-	text::localised_format_box(ws, layout, box, "o_add_modifier_until", m);
+	effect_text(ws, layout, box, "o_add_modifier_until", m);
 	text::close_layout_box(layout, box);
 	if(ws.user_settings.spoilers) {
 		modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
@@ -6430,7 +5275,7 @@ uint32_t ef_add_country_modifier_province_no_duration(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
-	text::localised_format_box(ws, layout, box, "o_add_modifier", m);
+	effect_text(ws, layout, box, "o_add_modifier", m);
 	text::close_layout_box(layout, box);
 	if(ws.user_settings.spoilers) {
 		modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
@@ -6443,7 +5288,7 @@ uint32_t ef_relation_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, target);
-		text::localised_format_box(ws, layout, box, "o_relations_with", m);
+		effect_text(ws, layout, box, "o_relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[2]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6455,7 +5300,7 @@ uint32_t ef_relation_province_this_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "o_relations_with", m);
+		effect_text(ws, layout, box, "o_relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6467,7 +5312,7 @@ uint32_t ef_relation_province_this_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(this_slot)), "this_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "o_relations_with", m);
+		effect_text(ws, layout, box, "o_relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6479,7 +5324,7 @@ uint32_t ef_relation_province_from_nation(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_nation(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "o_relations_with", m);
+		effect_text(ws, layout, box, "o_relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6491,7 +5336,7 @@ uint32_t ef_relation_province_from_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_prov(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "o_relations_with", m);
+		effect_text(ws, layout, box, "o_relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6503,7 +5348,7 @@ uint32_t ef_relation_province_reb(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		add_to_map(ws, m, convert_this(ws, trigger::to_rebel(from_slot)), "from_nation", [](auto x) { return x; });
-		text::localised_format_box(ws, layout, box, "o_relations_with", m);
+		effect_text(ws, layout, box, "o_relations_with", m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(trigger::payload(tval[1]).signed_value), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6516,7 +5361,7 @@ uint32_t ef_treasury_province(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		display_value(text::fp_currency{ amount }, true, ws, layout, box);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "o_add_to_treasury", m);
+		effect_text(ws, layout, box, "o_add_to_treasury", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6525,7 +5370,7 @@ uint32_t ef_kill_leader(EFFECT_DISPLAY_PARAMS) {
 	dcon::unit_name_id ename{ dcon::unit_name_id::value_base_t(trigger::read_int32_t_from_payload(tval + 1)) };
 	auto esv = ws.to_string_view(ename);
 	auto box = text::open_layout_box(layout, indentation);
-	text::localised_format_box(ws, layout, box, "e_kill_leader");
+	effect_text(ws, layout, box, "e_kill_leader");
 	text::add_space_to_layout_box(ws, layout, box);
 	text::add_to_layout_box(ws, layout, box, esv);
 	text::close_layout_box(layout, box);
@@ -6539,7 +5384,7 @@ uint32_t ef_build_bank_in_capital_yes_whole_state_yes_limit(EFFECT_DISPLAY_PARAM
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "bank_in_capital_state", m);
+		effect_text(ws, layout, box, "bank_in_capital_state", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6548,7 +5393,7 @@ uint32_t ef_build_bank_in_capital_yes_whole_state_no_limit(EFFECT_DISPLAY_PARAMS
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "bank_in_capital_state", m);
+		effect_text(ws, layout, box, "bank_in_capital_state", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6557,7 +5402,7 @@ uint32_t ef_build_bank_in_capital_no_whole_state_yes_limit(EFFECT_DISPLAY_PARAMS
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "bank_in_capital", m);
+		effect_text(ws, layout, box, "bank_in_capital", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6566,7 +5411,7 @@ uint32_t ef_build_bank_in_capital_no_whole_state_no_limit(EFFECT_DISPLAY_PARAMS)
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "bank_in_capital", m);
+		effect_text(ws, layout, box, "bank_in_capital", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6579,7 +5424,7 @@ uint32_t ef_build_university_in_capital_yes_whole_state_yes_limit(EFFECT_DISPLAY
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "university_in_capital_state", m);
+		effect_text(ws, layout, box, "university_in_capital_state", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6588,7 +5433,7 @@ uint32_t ef_build_university_in_capital_yes_whole_state_no_limit(EFFECT_DISPLAY_
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "university_in_capital_state", m);
+		effect_text(ws, layout, box, "university_in_capital_state", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6597,7 +5442,7 @@ uint32_t ef_build_university_in_capital_no_whole_state_yes_limit(EFFECT_DISPLAY_
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "university_in_capital", m);
+		effect_text(ws, layout, box, "university_in_capital", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6606,7 +5451,7 @@ uint32_t ef_build_university_in_capital_no_whole_state_no_limit(EFFECT_DISPLAY_P
 	{
 		auto box = text::open_layout_box(layout, indentation + indentation_amount);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, "university_in_capital", m);
+		effect_text(ws, layout, box, "university_in_capital", m);
 		text::close_layout_box(layout, box);
 	}
 	return 0;
@@ -6618,7 +5463,7 @@ uint32_t ef_bank(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, economy::province_building_type_get_level_text(type), m);
+		effect_text(ws, layout, box, economy::province_building_type_get_level_text(type), m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(amount), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6631,7 +5476,7 @@ uint32_t ef_university(EFFECT_DISPLAY_PARAMS) {
 	{
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
-		text::localised_format_box(ws, layout, box, economy::province_building_type_get_level_text(type), m);
+		effect_text(ws, layout, box, economy::province_building_type_get_level_text(type), m);
 		text::add_space_to_layout_box(ws, layout, box);
 		display_value(int64_t(amount), true, ws, layout, box);
 		text::close_layout_box(layout, box);
@@ -6640,7 +5485,9 @@ uint32_t ef_university(EFFECT_DISPLAY_PARAMS) {
 }
 
 uint32_t ef_annex_to_null(EFFECT_DISPLAY_PARAMS) {
-	text::add_line(ws, layout, text::produce_simple_string(ws, "e_annex_null"));
+	auto box = text::open_layout_box(layout, indentation);
+	effect_text(ws, layout, box, "e_annex_null");
+	text::close_layout_box(layout, box);
 	return 0;
 }
 
@@ -6650,7 +5497,7 @@ uint32_t ef_fop_clr_global_flag_2(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6662,7 +5509,7 @@ uint32_t ef_fop_clr_global_flag_3(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6674,7 +5521,7 @@ uint32_t ef_fop_clr_global_flag_4(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6686,7 +5533,7 @@ uint32_t ef_fop_clr_global_flag_5(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6698,7 +5545,7 @@ uint32_t ef_fop_clr_global_flag_6(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6710,7 +5557,7 @@ uint32_t ef_fop_clr_global_flag_7(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6722,7 +5569,7 @@ uint32_t ef_fop_clr_global_flag_8(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6734,7 +5581,7 @@ uint32_t ef_fop_clr_global_flag_9(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6746,7 +5593,7 @@ uint32_t ef_fop_clr_global_flag_10(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6758,7 +5605,7 @@ uint32_t ef_fop_clr_global_flag_11(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6770,7 +5617,7 @@ uint32_t ef_fop_clr_global_flag_12(EFFECT_DISPLAY_PARAMS) {
 			auto box = text::open_layout_box(layout, indentation);
 			text::substitution_map m;
 			text::add_to_substitution_map(m, text::variable_type::text, ws.national_definitions.global_flag_variable_names[trigger::payload(tval[1 + i]).glob_id]);
-			text::localised_format_box(ws, layout, box, "remove_global_flag", m);
+			effect_text(ws, layout, box, "remove_global_flag", m);
 			text::close_layout_box(layout, box);
 		}
 	}
@@ -6784,7 +5631,7 @@ uint32_t ef_fop_change_province_name(EFFECT_DISPLAY_PARAMS) {
 	text::substitution_map m;
 	dcon::text_key name{ dcon::text_key::value_base_t(trigger::read_int32_t_from_payload(tval + 1)) };
 	text::add_to_substitution_map(m, text::variable_type::text, name);
-	text::localised_format_box(ws, layout, box, "change_name_to", m);
+	effect_text(ws, layout, box, "province_is_renamed", m);
 	text::close_layout_box(layout, box);
 	return 0;
 }
@@ -6792,7 +5639,7 @@ uint32_t ef_change_terrain_pop(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
-	text::localised_format_box(ws, layout, box, "ett_change_pop_terrain_to", m);
+	effect_text(ws, layout, box, "ett_change_pop_terrain_to", m);
 	text::close_layout_box(layout, box);
 	if(ws.user_settings.spoilers) {
 		modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
@@ -6803,7 +5650,7 @@ uint32_t ef_change_terrain_province(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
 	text::substitution_map m;
 	text::add_to_substitution_map(m, text::variable_type::text, ws.world.modifier_get_name(trigger::payload(tval[1]).mod_id));
-	text::localised_format_box(ws, layout, box, "ett_change_province_terrain_to", m);
+	effect_text(ws, layout, box, "ett_change_province_terrain_to", m);
 	text::close_layout_box(layout, box);
 	if(ws.user_settings.spoilers) {
 		modifier_description(ws, layout, trigger::payload(tval[1]).mod_id, indentation + indentation_amount);
@@ -6812,7 +5659,7 @@ uint32_t ef_change_terrain_province(EFFECT_DISPLAY_PARAMS) {
 }
 uint32_t ef_masquerade_as_nation_this(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "masquerade_as_nation"));
+	text::add_to_layout_box(ws, layout, box, effect_words(ws, "masquerade_as_nation"));
 	text::add_space_to_layout_box(ws, layout, box);
 	text::add_to_layout_box(ws, layout, box, text::get_name(ws, trigger::to_nation(this_slot)));
 	text::close_layout_box(layout, box);
@@ -6820,7 +5667,7 @@ uint32_t ef_masquerade_as_nation_this(EFFECT_DISPLAY_PARAMS) {
 }
 uint32_t ef_masquerade_as_nation_from(EFFECT_DISPLAY_PARAMS) {
 	auto box = text::open_layout_box(layout, indentation);
-	text::add_to_layout_box(ws, layout, box, text::produce_simple_string(ws, "masquerade_as_nation"));
+	text::add_to_layout_box(ws, layout, box, effect_words(ws, "masquerade_as_nation"));
 	text::add_space_to_layout_box(ws, layout, box);
 	text::add_to_layout_box(ws, layout, box, text::get_name(ws, trigger::to_nation(from_slot)));
 	text::close_layout_box(layout, box);
@@ -6838,14 +5685,14 @@ uint32_t ef_change_party_name(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, new_name);
 		text::add_to_substitution_map(m, text::variable_type::x, id_name);
-		text::localised_format_box(ws, layout, box, "change_pname_to", m);
+		effect_text(ws, layout, box, "change_pname_to", m);
 		text::close_layout_box(layout, box);
 		return 0;
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, new_name);
-		text::localised_format_box(ws, layout, box, "change_rpname_to", m);
+		effect_text(ws, layout, box, "change_rpname_to", m);
 		text::close_layout_box(layout, box);
 		return 0;
 	}
@@ -6863,14 +5710,14 @@ uint32_t ef_change_party_position(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, opt_name);
 		text::add_to_substitution_map(m, text::variable_type::x, id_name);
-		text::localised_format_box(ws, layout, box, "change_pposition_to", m);
+		effect_text(ws, layout, box, "change_pposition_to", m);
 		text::close_layout_box(layout, box);
 		return 0;
 	} else {
 		auto box = text::open_layout_box(layout, indentation);
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::text, opt_name);
-		text::localised_format_box(ws, layout, box, "change_rpposition_to", m);
+		effect_text(ws, layout, box, "change_rpposition_to", m);
 		text::close_layout_box(layout, box);
 		return 0;
 	}
@@ -6886,7 +5733,7 @@ uint32_t ef_change_factory_limit(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		text::add_to_substitution_map(m, text::variable_type::good, ws.world.commodity_get_name(commodity));
 		text::add_to_substitution_map(m, text::variable_type::value, value);
-		text::localised_format_box(ws, layout, box, "change_factory_limit_by", m);
+		effect_text(ws, layout, box, "change_factory_limit_by", m);
 		text::close_layout_box(layout, box);
 		return 0;
 	}
@@ -7350,98 +6197,1218 @@ ef_change_party_position, //EFFECT_BYTECODE_ELEMENT(0x01BF, change_party_positio
 ef_diplo_points, //EFFECT_BYTECODE_ELEMENT(0x01C0, diplo_points, 2)
 ef_suppression_points, // EFFECT_BYTECODE_ELEMENT(0x01C1, suppression_points, 2)
 ef_change_factory_limit, // EFFECT_BYTECODE_ELEMENT(0x01C2, change_factory_limit, 2)
-
-//
-// SCOPES
-//
-es_generic_scope, // constexpr inline uint16_t generic_scope = first_scope_code + 0x0000; // default grouping of effects (or
-// hidden_tooltip)
-es_x_neighbor_province_scope,				// constexpr inline uint16_t x_neighbor_province_scope = first_scope_code + 0x0001;
-es_x_neighbor_country_scope,				// constexpr inline uint16_t x_neighbor_country_scope = first_scope_code + 0x0002;
-es_x_country_scope,									// constexpr inline uint16_t x_country_scope = first_scope_code + 0x0003;
-es_x_country_scope_nation,					// constexpr inline uint16_t x_country_scope_nation = first_scope_code + 0x0004;
-es_x_empty_neighbor_province_scope, // constexpr inline uint16_t x_empty_neighbor_province_scope = first_scope_code + 0x0005;
-es_x_greater_power_scope,						// constexpr inline uint16_t x_greater_power_scope = first_scope_code + 0x0006;
-es_poor_strata_scope_nation,				// constexpr inline uint16_t poor_strata_scope_nation = first_scope_code + 0x0007;
-es_poor_strata_scope_state,					// constexpr inline uint16_t poor_strata_scope_state = first_scope_code + 0x0008;
-es_poor_strata_scope_province,			// constexpr inline uint16_t poor_strata_scope_province = first_scope_code + 0x0009;
-es_middle_strata_scope_nation,			// constexpr inline uint16_t middle_strata_scope_nation = first_scope_code + 0x000A;
-es_middle_strata_scope_state,				// constexpr inline uint16_t middle_strata_scope_state = first_scope_code + 0x000B;
-es_middle_strata_scope_province,		// constexpr inline uint16_t middle_strata_scope_province = first_scope_code + 0x000C;
-es_rich_strata_scope_nation,				// constexpr inline uint16_t rich_strata_scope_nation = first_scope_code + 0x000D;
-es_rich_strata_scope_state,					// constexpr inline uint16_t rich_strata_scope_state = first_scope_code + 0x000E;
-es_rich_strata_scope_province,			// constexpr inline uint16_t rich_strata_scope_province = first_scope_code + 0x000F;
-es_x_pop_scope_nation,							// constexpr inline uint16_t x_pop_scope_nation = first_scope_code + 0x0010;
-es_x_pop_scope_state,								// constexpr inline uint16_t x_pop_scope_state = first_scope_code + 0x0011;
-es_x_pop_scope_province,						// constexpr inline uint16_t x_pop_scope_province = first_scope_code + 0x0012;
-es_x_owned_scope_nation,						// constexpr inline uint16_t x_owned_scope_nation = first_scope_code + 0x0013;
-es_x_owned_scope_state,							// constexpr inline uint16_t x_owned_scope_state = first_scope_code + 0x0014;
-es_x_core_scope,										// constexpr inline uint16_t x_core_scope = first_scope_code + 0x0015;
-es_x_state_scope,										// constexpr inline uint16_t x_state_scope = first_scope_code + 0x0016;
-es_random_list_scope,								// constexpr inline uint16_t random_list_scope = first_scope_code + 0x0017;
-es_random_scope,										// constexpr inline uint16_t random_scope = first_scope_code + 0x0018;
-es_owner_scope_state,								// constexpr inline uint16_t owner_scope_state = first_scope_code + 0x0019;
-es_owner_scope_province,						// constexpr inline uint16_t owner_scope_province = first_scope_code + 0x001A;
-es_controller_scope,								// constexpr inline uint16_t controller_scope = first_scope_code + 0x001B;
-es_location_scope,									// constexpr inline uint16_t location_scope = first_scope_code + 0x001C;
-es_country_scope_pop,								// constexpr inline uint16_t country_scope_pop = first_scope_code + 0x001D;
-es_country_scope_state,							// constexpr inline uint16_t country_scope_state = first_scope_code + 0x001E;
-es_capital_scope,										// constexpr inline uint16_t capital_scope = first_scope_code + 0x001F;
-es_this_scope_nation,								// constexpr inline uint16_t this_scope_nation = first_scope_code + 0x0020;
-es_this_scope_state,								// constexpr inline uint16_t this_scope_state = first_scope_code + 0x0021;
-es_this_scope_province,							// constexpr inline uint16_t this_scope_province = first_scope_code + 0x0022;
-es_this_scope_pop,									// constexpr inline uint16_t this_scope_pop = first_scope_code + 0x0023;
-es_from_scope_nation,								// constexpr inline uint16_t from_scope_nation = first_scope_code + 0x0024;
-es_from_scope_state,								// constexpr inline uint16_t from_scope_state = first_scope_code + 0x0025;
-es_from_scope_province,							// constexpr inline uint16_t from_scope_province = first_scope_code + 0x0026;
-es_from_scope_pop,									// constexpr inline uint16_t from_scope_pop = first_scope_code + 0x0027;
-es_sea_zone_scope,									// constexpr inline uint16_t sea_zone_scope = first_scope_code + 0x0028;
-es_cultural_union_scope,						// constexpr inline uint16_t cultural_union_scope = first_scope_code + 0x0029;
-es_overlord_scope,									// constexpr inline uint16_t overlord_scope = first_scope_code + 0x002A;
-es_sphere_owner_scope,							// constexpr inline uint16_t sphere_owner_scope = first_scope_code + 0x002B;
-es_independence_scope,							// constexpr inline uint16_t independence_scope = first_scope_code + 0x002C;
-es_flashpoint_tag_scope,						// constexpr inline uint16_t flashpoint_tag_scope = first_scope_code + 0x002D;
-es_crisis_state_scope,							// constexpr inline uint16_t crisis_state_scope = first_scope_code + 0x002E;
-es_state_scope_pop,									// constexpr inline uint16_t state_scope_pop = first_scope_code + 0x002F;
-es_state_scope_province,						// constexpr inline uint16_t state_scope_province = first_scope_code + 0x0030;
-es_x_substate_scope,
-es_capital_scope_province,										// constexpr inline uint16_t capital_scope = first_scope_code + 0x0032;
-es_x_core_scope_province,                  //constexpr inline uint16_t x_core_scope_province = first_scope_code + 0x0033;
-es_tag_scope,												// constexpr inline uint16_t tag_scope = first_scope_code + 0x0034;
-es_integer_scope,										// constexpr inline uint16_t integer_scope = first_scope_code + 0x0035;
-es_pop_type_scope_nation,						// constexpr inline uint16_t pop_type_scope_nation = first_scope_code + 0x0036;
-es_pop_type_scope_state,						// constexpr inline uint16_t pop_type_scope_state = first_scope_code + 0x0037;
-es_pop_type_scope_province,					// constexpr inline uint16_t pop_type_scope_province = first_scope_code + 0x0038;
-es_region_proper_scope,										// constexpr inline uint16_t region_scope = first_scope_code + 0x0039;
-es_region_scope,										// constexpr inline uint16_t region_scope = first_scope_code + 0x003A;
-es_if_scope, // constexpr inline uint16_t if_scope = first_scope_code + 0x003B;
-es_else_if_scope, // constexpr inline uint16_t else_if_scope = first_scope_code + 0x003C;
-es_x_event_country_scope, // constexpr inline uint16_t x_event_country_scope = first_scope_code + 0x003D;
-es_x_decision_country_scope, // constexpr inline uint16_t x_decision_country_scope = first_scope_code + 0x003E;
-es_x_event_country_scope_nation,//constexpr inline uint16_t x_event_country_scope_nation = first_scope_code + 0x003F;
-es_x_decision_country_scope_nation,//constexpr inline uint16_t x_decision_country_scope_nation = first_scope_code + 0x0040;
-es_from_bounce_scope, // constexpr inline uint16_t from_bounce_scope = first_scope_code + 0x0041;
-es_this_bounce_scope, // constexpr inline uint16_t this_bounce_scope = first_scope_code + 0x0042;
-es_random_by_modifier_scope,//constexpr inline uint16_t random_by_modifier_scope = first_scope_code + 0x0043;
-es_x_neighbor_province_scope_nation,
-es_x_empty_neighbor_province_scope_nation,
 };
 
-uint32_t internal_make_effect_description(EFFECT_DISPLAY_PARAMS) {
-	return effect_functions[*tval & effect::code_mask](ws, tval, layout, primary_slot, this_slot, from_slot, r_lo, r_hi,
-			indentation);
-}
+static_assert(std::size(effect_functions) == effect::first_scope_code);
+
+//
+// Who the effects are applied to
+//
+// The game draws its lots with numbers that the tooltip gets as well, so going through a script in the same way as effects.cpp
+// tells who is really going to be affected. The tooltip shows their names, and none of the conditions with which the script
+// looks for them.
+//
+
+enum class target_kind : uint8_t {
+	none, // the same ones as outside of the scope
+	nation,
+	province,
+	state,
+	pop
+};
+
+enum class effect_moment : uint8_t {
+	next, // is about to happen, with the numbers that the tooltip got
+	possible, // could happen one day: the lots are not drawn yet
+	past // has happened already: its conditions and its lots can not be looked at again
+};
+
+// One of those that an effect is applied to, with the numbers for the lots that are drawn there
+struct effect_target {
+	int32_t slot = -1;
+	int32_t this_slot = -1;
+	int32_t from_slot = -1;
+	uint32_t r_hi = 0;
+	uint32_t r_lo = 0;
+	bool condition_met = false; // what an else_if looks at
+};
+
+// A line of the tooltip: an effect, or a heading and the lines below it
+struct effect_line {
+	uint16_t const* tval = nullptr;
+	effect_target on;
+	std::string heading;
+	bool by_name = false; // the heading tells who is affected
+	bool one_name = false; // the heading is a single name, which can be understood wherever it stands
+	bool one_of = false; // only one of the lines below is going to happen
+	std::vector<effect_line> inside;
+};
+
+struct effect_reader {
+	sys::state& ws;
+	effect_moment moment = effect_moment::next;
+
+	effect_reader(sys::state& ws, effect_moment moment) : ws(ws), moment(moment) { }
+
+	static uint16_t code_of(uint16_t const* tval) {
+		return uint16_t(tval[0] & effect::code_mask);
+	}
+	static bool has_limit(uint16_t const* tval) {
+		return (tval[0] & effect::scope_has_limit) != 0;
+	}
+	static bool picks_one(uint16_t const* tval) {
+		return (tval[0] & effect::is_random_scope) != 0;
+	}
+	// The tag, the province, the region or the type of POP that is written in the name of a scope
+	static trigger::payload named_in(uint16_t const* tval) {
+		return trigger::payload(has_limit(tval) ? tval[3] : tval[2]);
+	}
+
+	template<typename F>
+	static void for_each_inside(uint16_t const* tval, F&& f) {
+		uint16_t const* const end = tval + 1 + effect::get_effect_scope_payload_size(tval);
+		uint16_t const* inner = tval + 2 + effect::effect_scope_data_payload(tval[0]);
+		while(inner < end) {
+			f(inner);
+			inner += 1 + effect::get_generic_effect_payload_size(inner);
+		}
+	}
+	template<typename F>
+	static void for_each_outcome(uint16_t const* tval, F&& f) { // of a random_list: its weight, its effect
+		uint16_t const* const end = tval + 1 + effect::get_effect_scope_payload_size(tval);
+		uint16_t const* outcome = tval + 3;
+		while(outcome < end) {
+			f(int32_t(outcome[0]), outcome + 1);
+			outcome += 2 + effect::get_generic_effect_payload_size(outcome + 1);
+		}
+	}
+
+	// What only matters to the scripts
+	static bool is_script_note(uint16_t code) {
+		switch(code) {
+		case 0: // ef_none
+		case effect::set_country_flag:
+		case effect::clr_country_flag:
+		case effect::set_country_flag_province:
+		case effect::set_country_flag_pop:
+		case effect::set_global_flag:
+		case effect::clr_global_flag:
+		case effect::fop_clr_global_flag_2:
+		case effect::fop_clr_global_flag_3:
+		case effect::fop_clr_global_flag_4:
+		case effect::fop_clr_global_flag_5:
+		case effect::fop_clr_global_flag_6:
+		case effect::fop_clr_global_flag_7:
+		case effect::fop_clr_global_flag_8:
+		case effect::fop_clr_global_flag_9:
+		case effect::fop_clr_global_flag_10:
+		case effect::fop_clr_global_flag_11:
+		case effect::fop_clr_global_flag_12:
+		case effect::set_variable:
+		case effect::change_variable:
+		case effect::sub_unit_int:
+		case effect::sub_unit_this:
+		case effect::sub_unit_from:
+		case effect::sub_unit_current:
+		case effect::release_vassal_random:
+		case effect::release_vassal_province_random:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	static target_kind kind_of(uint16_t code) {
+		switch(code) {
+		case effect::generic_scope:
+		case effect::if_scope:
+		case effect::else_if_scope:
+		case effect::random_list_scope:
+		case effect::random_scope:
+		case effect::random_by_modifier_scope:
+		case effect::from_bounce_scope:
+		case effect::this_bounce_scope:
+			return target_kind::none;
+		case effect::x_neighbor_province_scope:
+		case effect::x_neighbor_province_scope_nation:
+		case effect::x_empty_neighbor_province_scope:
+		case effect::x_empty_neighbor_province_scope_nation:
+		case effect::x_owned_scope_nation:
+		case effect::x_owned_scope_state:
+		case effect::x_core_scope:
+		case effect::location_scope:
+		case effect::capital_scope:
+		case effect::capital_scope_province:
+		case effect::this_scope_province:
+		case effect::from_scope_province:
+		case effect::sea_zone_scope:
+		case effect::integer_scope:
+		case effect::region_scope:
+		case effect::region_proper_scope:
+			return target_kind::province;
+		case effect::x_state_scope:
+		case effect::this_scope_state:
+		case effect::from_scope_state:
+		case effect::crisis_state_scope:
+		case effect::state_scope_pop:
+		case effect::state_scope_province:
+			return target_kind::state;
+		case effect::poor_strata_scope_nation:
+		case effect::poor_strata_scope_state:
+		case effect::poor_strata_scope_province:
+		case effect::middle_strata_scope_nation:
+		case effect::middle_strata_scope_state:
+		case effect::middle_strata_scope_province:
+		case effect::rich_strata_scope_nation:
+		case effect::rich_strata_scope_state:
+		case effect::rich_strata_scope_province:
+		case effect::x_pop_scope_nation:
+		case effect::x_pop_scope_state:
+		case effect::x_pop_scope_province:
+		case effect::pop_type_scope_nation:
+		case effect::pop_type_scope_state:
+		case effect::pop_type_scope_province:
+		case effect::this_scope_pop:
+		case effect::from_scope_pop:
+			return target_kind::pop;
+		default:
+			return target_kind::nation;
+		}
+	}
+
+	// Where a scope looks for its POPs
+	static target_kind home_of_pops(uint16_t code) {
+		switch(code) {
+		case effect::poor_strata_scope_nation:
+		case effect::middle_strata_scope_nation:
+		case effect::rich_strata_scope_nation:
+		case effect::x_pop_scope_nation:
+		case effect::pop_type_scope_nation:
+			return target_kind::nation;
+		case effect::poor_strata_scope_state:
+		case effect::middle_strata_scope_state:
+		case effect::rich_strata_scope_state:
+		case effect::x_pop_scope_state:
+		case effect::pop_type_scope_state:
+			return target_kind::state;
+		case effect::poor_strata_scope_province:
+		case effect::middle_strata_scope_province:
+		case effect::rich_strata_scope_province:
+		case effect::x_pop_scope_province:
+		case effect::pop_type_scope_province:
+			return target_kind::province;
+		default:
+			return target_kind::none;
+		}
+	}
+
+	// The only social class that a scope looks at: -1 for all of them
+	static int32_t strata_in(uint16_t code) {
+		switch(code) {
+		case effect::poor_strata_scope_nation:
+		case effect::poor_strata_scope_state:
+		case effect::poor_strata_scope_province:
+			return int32_t(culture::pop_strata::poor);
+		case effect::middle_strata_scope_nation:
+		case effect::middle_strata_scope_state:
+		case effect::middle_strata_scope_province:
+			return int32_t(culture::pop_strata::middle);
+		case effect::rich_strata_scope_nation:
+		case effect::rich_strata_scope_state:
+		case effect::rich_strata_scope_province:
+			return int32_t(culture::pop_strata::rich);
+		default:
+			return -1;
+		}
+	}
+
+	static bool names_a_pop_type(uint16_t code) {
+		return code == effect::pop_type_scope_nation || code == effect::pop_type_scope_state || code == effect::pop_type_scope_province;
+	}
+
+	// Whether the members of a scope depend on the one that it is used on
+	static bool looks_around(uint16_t code) {
+		switch(code) {
+		case effect::x_country_scope:
+		case effect::x_country_scope_nation:
+		case effect::x_event_country_scope:
+		case effect::x_event_country_scope_nation:
+		case effect::x_decision_country_scope:
+		case effect::x_decision_country_scope_nation:
+		case effect::x_greater_power_scope:
+		case effect::crisis_state_scope:
+		case effect::tag_scope:
+		case effect::integer_scope:
+		case effect::region_scope:
+		case effect::region_proper_scope:
+			return false;
+		default:
+			return true;
+		}
+	}
+
+	static bool draws_lots(uint16_t const* tval) {
+		auto const code = code_of(tval);
+		if(code == effect::remove_random_military_reforms || code == effect::remove_random_economic_reforms)
+			return true;
+		if(code < effect::first_scope_code)
+			return false;
+		if(picks_one(tval) || code == effect::random_list_scope || code == effect::random_scope || code == effect::random_by_modifier_scope)
+			return true;
+		return draws_lots_inside(tval);
+	}
+	static bool draws_lots_inside(uint16_t const* tval) {
+		bool found = false;
+		for_each_inside(tval, [&](uint16_t const* inner) { found = found || draws_lots(inner); });
+		return found;
+	}
+
+	bool meets_limit(uint16_t const* tval, int32_t slot, int32_t this_slot, int32_t from_slot) {
+		return !has_limit(tval) || slot == -1 || moment == effect_moment::past
+			|| trigger::evaluate(ws, trigger::payload(tval[2]).tr_id, slot, this_slot, from_slot);
+	}
+
+	// Of a random scope, in percent
+	float chance_of(uint16_t const* tval, effect_target const& on) {
+		if(code_of(tval) == effect::random_scope)
+			return float(tval[2]);
+		return trigger::evaluate_multiplicative_modifier(ws, dcon::value_modifier_key{ dcon::value_modifier_key::value_base_t(tval[2]) },
+				on.slot, on.this_slot, on.from_slot);
+	}
+
+	// How many numbers the lots of an effect use up: those after it are drawn with the next ones
+	uint32_t numbers_used(uint16_t const* tval, effect_target& on) {
+		auto const code = code_of(tval);
+		if(code < effect::first_scope_code)
+			return draws_lots(tval) ? uint32_t(tval[1]) : uint32_t(0);
+		if(code == effect::random_list_scope) {
+			auto left = int32_t(rng::get_random(ws, on.r_lo, on.r_hi) % std::max(uint32_t(tval[2]), uint32_t(1)));
+			uint32_t used = 0;
+			for_each_outcome(tval, [&](int32_t weight, uint16_t const* outcome) {
+				bool const not_yet = left >= 0;
+				left -= weight;
+				if(not_yet && left < 0) {
+					effect_target drawn{ on.slot, on.this_slot, on.from_slot, on.r_lo, on.r_hi + 1, false };
+					used = 1 + numbers_used(outcome, drawn);
+				}
+			});
+			return used;
+		}
+		if(code != effect::if_scope && code != effect::else_if_scope && !draws_lots(tval))
+			return 0;
+		std::vector<effect_target> reached;
+		std::vector<int32_t> left_out;
+		return expand(tval, on, reached, left_out);
+	}
+	uint32_t numbers_used_inside(uint16_t const* tval, effect_target on) {
+		if(!draws_lots_inside(tval))
+			return 0;
+		uint32_t used = 0;
+		for_each_inside(tval, [&](uint16_t const* inner) {
+			auto const more = numbers_used(inner, on);
+			used += more;
+			on.r_lo += more;
+		});
+		return used;
+	}
+
+	// All those that a scope looks at, in the order of the game. Returns whether the game also tests the limit of that scope
+	bool look_around(uint16_t const* tval, int32_t slot, std::vector<int32_t>& found) {
+		auto const code = code_of(tval);
+
+		auto const add_nation = [&](dcon::nation_id n) {
+			if(n)
+				found.push_back(trigger::to_generic(n));
+		};
+		auto const add_province = [&](dcon::province_id p) {
+			if(p)
+				found.push_back(trigger::to_generic(p));
+		};
+		auto const add_state = [&](dcon::state_instance_id s) {
+			if(s)
+				found.push_back(trigger::to_generic(s));
+		};
+		auto const holder_of = [&](dcon::national_identity_id tag) {
+			return ws.world.national_identity_get_nation_from_identity_holder(tag);
+		};
+
+		if(auto const home = home_of_pops(code); home != target_kind::none) {
+			auto const strata = strata_in(code);
+			auto const type = names_a_pop_type(code) ? named_in(tval).popt_id : dcon::pop_type_id{};
+			auto const add_pops = [&](dcon::province_id p) {
+				for(auto location : ws.world.province_get_pop_location(p)) {
+					auto const pop = location.get_pop().id;
+					auto const its_type = ws.world.pop_get_poptype(pop);
+					if((!type || its_type == type) && (strata == -1 || int32_t(ws.world.pop_type_get_strata(its_type)) == strata))
+						found.push_back(trigger::to_generic(pop));
+				}
+			};
+			if(home == target_kind::nation) {
+				for(auto owned : ws.world.nation_get_province_ownership(trigger::to_nation(slot)))
+					add_pops(owned.get_province().id);
+			} else if(home == target_kind::state) {
+				province::for_each_province_in_state_instance(ws, trigger::to_state(slot), add_pops);
+			} else {
+				add_pops(trigger::to_prov(slot));
+			}
+			return true;
+		}
+
+		switch(code) {
+		case effect::x_neighbor_province_scope:
+		case effect::x_empty_neighbor_province_scope: {
+			auto const here = trigger::to_prov(slot);
+			for(auto adjacency : ws.world.province_get_province_adjacency(here)) {
+				auto other = adjacency.get_connected_provinces(0).id;
+				if(other == here)
+					other = adjacency.get_connected_provinces(1).id;
+				if(bool(ws.world.province_get_nation_from_province_ownership(other)) == (code == effect::x_neighbor_province_scope))
+					found.push_back(trigger::to_generic(other));
+			}
+			return true;
+		}
+		case effect::x_neighbor_province_scope_nation:
+		case effect::x_empty_neighbor_province_scope_nation:
+			for(auto other : effect::country_get_province_adjacency(ws, trigger::to_nation(slot))) {
+				if(bool(ws.world.province_get_nation_from_province_ownership(other)) == (code == effect::x_neighbor_province_scope_nation))
+					found.push_back(trigger::to_generic(other));
+			}
+			return true;
+		case effect::x_neighbor_country_scope: {
+			auto const here = trigger::to_nation(slot);
+			for(auto adjacency : ws.world.nation_get_nation_adjacency(here)) {
+				auto other = adjacency.get_connected_nations(0).id;
+				if(other == here)
+					other = adjacency.get_connected_nations(1).id;
+				found.push_back(trigger::to_generic(other));
+			}
+			return true;
+		}
+		case effect::x_country_scope:
+		case effect::x_country_scope_nation:
+			for(auto n : ws.world.in_nation) {
+				if(n.get_owned_province_count() != 0)
+					found.push_back(trigger::to_generic(n.id));
+			}
+			return true;
+		case effect::x_event_country_scope: // these also find the nations that no longer exist
+			for(auto n : ws.world.in_nation)
+				found.push_back(trigger::to_generic(n.id));
+			return true;
+		case effect::x_event_country_scope_nation:
+			for(auto n : ws.world.in_nation) {
+				if(trigger::to_generic(n.id) != slot)
+					found.push_back(trigger::to_generic(n.id));
+			}
+			return true;
+		case effect::x_decision_country_scope:
+			for(auto n : ws.world.in_nation) {
+				if(n.get_owned_province_count() != 0)
+					found.push_back(trigger::to_generic(n.id));
+			}
+			return true;
+		case effect::x_decision_country_scope_nation:
+			for(auto n : ws.world.in_nation) {
+				if(trigger::to_generic(n.id) != slot && n.get_owned_province_count() != 0)
+					found.push_back(trigger::to_generic(n.id));
+			}
+			return true;
+		case effect::x_greater_power_scope:
+			for(auto const& n : ws.great_nations)
+				found.push_back(trigger::to_generic(n.nation));
+			return true;
+		case effect::x_substate_scope:
+			for(auto subject : ws.world.nation_get_overlord_as_ruler(trigger::to_nation(slot))) {
+				if(ws.world.nation_get_is_substate(subject.get_subject().id))
+					found.push_back(trigger::to_generic(subject.get_subject().id));
+			}
+			return true;
+		case effect::x_core_scope_province:
+			for(auto core : ws.world.province_get_core(trigger::to_prov(slot)))
+				add_nation(holder_of(core.get_identity().id));
+			return true;
+		case effect::x_owned_scope_nation:
+			for(auto owned : ws.world.nation_get_province_ownership(trigger::to_nation(slot)))
+				found.push_back(trigger::to_generic(owned.get_province().id));
+			return true;
+		case effect::x_owned_scope_state:
+			province::for_each_province_in_state_instance(ws, trigger::to_state(slot), add_province);
+			return true;
+		case effect::x_core_scope:
+			for(auto core : ws.world.national_identity_get_core(ws.world.nation_get_identity_from_identity_holder(trigger::to_nation(slot))))
+				found.push_back(trigger::to_generic(core.get_province().id));
+			return true;
+		case effect::x_state_scope:
+			for(auto owned : ws.world.nation_get_state_ownership(trigger::to_nation(slot)))
+				found.push_back(trigger::to_generic(owned.get_state().id));
+			return true;
+		case effect::region_scope:
+			for(auto member : ws.world.state_definition_get_abstract_state_membership(named_in(tval).state_id))
+				found.push_back(trigger::to_generic(member.get_province().id));
+			return true;
+		case effect::region_proper_scope:
+			for(auto member : ws.world.region_get_region_membership(named_in(tval).reg_id))
+				found.push_back(trigger::to_generic(member.get_province().id));
+			return true;
+		case effect::tag_scope:
+			add_nation(holder_of(named_in(tval).tag_id));
+			return true;
+		case effect::integer_scope:
+			add_province(named_in(tval).prov_id);
+			return true;
+
+		case effect::owner_scope_state:
+		case effect::country_scope_state:
+			add_nation(ws.world.state_instance_get_nation_from_state_ownership(trigger::to_state(slot)));
+			return false;
+		case effect::owner_scope_province:
+			add_nation(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(slot)));
+			return false;
+		case effect::controller_scope:
+			add_nation(ws.world.province_get_nation_from_province_control(trigger::to_prov(slot)));
+			return false;
+		case effect::country_scope_pop:
+			add_nation(nations::owner_of_pop(ws, trigger::to_pop(slot)));
+			return false;
+		case effect::overlord_scope:
+			add_nation(ws.world.overlord_get_ruler(ws.world.nation_get_overlord_as_subject(trigger::to_nation(slot))));
+			return false;
+		case effect::sphere_owner_scope:
+			add_nation(ws.world.nation_get_in_sphere_of(trigger::to_nation(slot)));
+			return false;
+		case effect::cultural_union_scope: {
+			auto const culture = ws.world.nation_get_primary_culture(trigger::to_nation(slot));
+			auto const group = ws.world.culture_get_group_from_culture_group_membership(culture);
+			add_nation(holder_of(ws.world.culture_group_get_identity_from_cultural_union_of(group)));
+			return false;
+		}
+		case effect::independence_scope:
+			add_nation(holder_of(ws.world.rebel_faction_get_defection_target(trigger::to_rebel(slot))));
+			return false;
+		case effect::flashpoint_tag_scope:
+			add_nation(holder_of(ws.world.state_instance_get_flashpoint_tag(trigger::to_state(slot))));
+			return false;
+		case effect::location_scope:
+			add_province(ws.world.pop_get_province_from_pop_location(trigger::to_pop(slot)));
+			return false;
+		case effect::capital_scope:
+			add_province(ws.world.nation_get_capital(trigger::to_nation(slot)));
+			return false;
+		case effect::capital_scope_province:
+			add_province(ws.world.nation_get_capital(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(slot))));
+			return false;
+		case effect::sea_zone_scope:
+			for(auto adjacency : ws.world.province_get_province_adjacency(trigger::to_prov(slot))) {
+				for(uint32_t i = 0; i < 2 && found.empty(); ++i) {
+					auto const other = adjacency.get_connected_provinces(i).id;
+					if(other.index() >= ws.province_definitions.first_sea_province.index())
+						add_province(other);
+				}
+			}
+			return false;
+		case effect::state_scope_province:
+			add_state(ws.world.province_get_state_membership(trigger::to_prov(slot)));
+			return false;
+		case effect::state_scope_pop:
+			add_state(ws.world.province_get_state_membership(ws.world.pop_get_province_from_pop_location(trigger::to_pop(slot))));
+			return false;
+		case effect::crisis_state_scope:
+			add_state(ws.crisis_state_instance);
+			return false;
+		default:
+			return false;
+		}
+	}
+
+	// Goes into a scope as the game does: who is reached, who was looked at but does not meet its limit, and how many numbers the
+	// lots there use up
+	uint32_t expand(uint16_t const* tval, effect_target& on, std::vector<effect_target>& reached, std::vector<int32_t>& left_out) {
+		auto const code = code_of(tval);
+		auto const act_on = [&](int32_t slot, int32_t this_slot, int32_t from_slot, uint32_t used) {
+			reached.push_back(effect_target{ slot, this_slot, from_slot, on.r_lo, on.r_hi + used, false });
+			return numbers_used_inside(tval, reached.back());
+		};
+		auto const act_on_unknown = [&]() {
+			reached.push_back(effect_target{ -1, on.this_slot, on.from_slot, on.r_lo, on.r_hi, false });
+			return uint32_t(0);
+		};
+
+		switch(code) {
+		case effect::generic_scope:
+			return act_on(on.slot, on.this_slot, on.from_slot, 0);
+		case effect::if_scope:
+		case effect::else_if_scope: {
+			if(code == effect::if_scope)
+				on.condition_met = false;
+			if(on.condition_met || !meets_limit(tval, on.slot, on.this_slot, on.from_slot))
+				return 0;
+			on.condition_met = moment != effect_moment::past || !has_limit(tval);
+			return act_on(on.slot, on.this_slot, on.from_slot, 0);
+		}
+		case effect::from_bounce_scope:
+			return meets_limit(tval, on.slot, on.this_slot, on.slot) ? act_on(on.slot, on.this_slot, on.slot, 1) : uint32_t(0);
+		case effect::this_bounce_scope:
+			return meets_limit(tval, on.slot, on.slot, on.from_slot) ? act_on(on.slot, on.slot, on.from_slot, 1) : uint32_t(0);
+		case effect::this_scope_nation:
+		case effect::this_scope_state:
+		case effect::this_scope_province:
+		case effect::this_scope_pop:
+			return act_on(on.this_slot, on.this_slot, on.from_slot, 0);
+		case effect::from_scope_nation:
+		case effect::from_scope_state:
+		case effect::from_scope_province:
+		case effect::from_scope_pop:
+			return act_on(on.from_slot, on.this_slot, on.from_slot, 0);
+		case effect::random_scope:
+		case effect::random_by_modifier_scope: {
+			bool const happens = float(int32_t(rng::get_random(ws, on.r_lo, on.r_hi) % 100)) < chance_of(tval, on);
+			auto const used = act_on(on.slot, on.this_slot, on.from_slot, 1);
+			return happens ? 1 + used : uint32_t(1);
+		}
+		case effect::middle_strata_scope_province:
+			return 0; // the game finds these POPs, and then does nothing with them
+		default:
+			break;
+		}
+
+		if(on.slot == -1 && looks_around(code))
+			return act_on_unknown();
+		if(moment == effect_moment::past && (picks_one(tval) || has_limit(tval)) && code != effect::tag_scope && code != effect::integer_scope)
+			return act_on_unknown();
+
+		std::vector<int32_t> found;
+		bool const tests_limit = look_around(tval, on.slot, found);
+		std::vector<int32_t> chosen;
+		for(auto slot : found) {
+			if(!tests_limit || meets_limit(tval, slot, on.this_slot, on.from_slot))
+				chosen.push_back(slot);
+			else
+				left_out.push_back(slot);
+		}
+
+		if(picks_one(tval)) {
+			if(chosen.empty())
+				return 0;
+			if(moment == effect_moment::possible && chosen.size() > 1)
+				return act_on_unknown();
+			return 1 + act_on(chosen[rng::get_random(ws, on.r_lo, on.r_hi) % chosen.size()], on.this_slot, on.from_slot, 1);
+		}
+		uint32_t used = 0;
+		for(auto slot : chosen)
+			used += act_on(slot, on.this_slot, on.from_slot, used);
+		return used;
+	}
+
+	//
+	// The headings
+	//
+
+	static std::string percent(float chance) {
+		auto const whole = int32_t(chance + 0.5f);
+		return whole > 0 ? std::to_string(whole) + "%" : std::string("Less than 1%");
+	}
+	// "The Russian Empire", but "Every province of the Russian Empire"
+	static std::string within_a_phrase(std::string name) {
+		if(name.compare(0, 4, "The ") == 0)
+			name[0] = 't';
+		return name;
+	}
+	// "A, B and C", or "A, B, C and 9 other nations"
+	static std::string join_names(std::vector<std::string> const& names, size_t others, std::string const& what) {
+		std::string result;
+		for(size_t i = 0; i < names.size(); ++i) {
+			if(i != 0)
+				result += others == 0 && i + 1 == names.size() ? " and " : ", ";
+			result += i != 0 ? within_a_phrase(names[i]) : names[i];
+		}
+		if(others != 0)
+			result += " and " + std::to_string(others) + " other " + what + (others != 1 ? "s" : "");
+		return result;
+	}
+	static void keep_different(std::vector<int32_t>& v) {
+		std::sort(v.begin(), v.end());
+		v.erase(std::unique(v.begin(), v.end()), v.end());
+	}
+	static bool nothing_in_common(std::vector<int32_t> const& a, std::vector<int32_t> const& b) {
+		return std::none_of(a.begin(), a.end(), [&](int32_t i) { return std::find(b.begin(), b.end(), i) != b.end(); });
+	}
+
+	std::string name_of(target_kind kind, int32_t slot) {
+		switch(kind) {
+		case target_kind::nation:
+			return text::get_name_as_string(ws, trigger::to_nation(slot));
+		case target_kind::province:
+			return text::produce_simple_string(ws, ws.world.province_get_name(trigger::to_prov(slot)));
+		case target_kind::state:
+			return text::get_dynamic_state_name(ws, trigger::to_state(slot));
+		default:
+			return std::string();
+		}
+	}
+
+	// Those whom the lots or the conditions do not tell
+	std::string unknown_heading(uint16_t const* tval) {
+		bool const one = picks_one(tval);
+		bool const some = has_limit(tval);
+		switch(code_of(tval)) {
+		case effect::this_scope_nation:
+			return "This country";
+		case effect::this_scope_state:
+			return "This state";
+		case effect::this_scope_province:
+			return "This province";
+		case effect::this_scope_pop:
+			return "These POPs";
+		case effect::from_scope_nation:
+			return "The other country";
+		case effect::from_scope_state:
+			return "The other state";
+		case effect::from_scope_province:
+			return "The other province";
+		case effect::from_scope_pop:
+			return "The other POPs";
+		case effect::x_country_scope:
+		case effect::x_country_scope_nation:
+		case effect::x_event_country_scope:
+		case effect::x_event_country_scope_nation:
+		case effect::x_decision_country_scope:
+		case effect::x_decision_country_scope_nation:
+			return one ? "Another nation" : "Some nations";
+		case effect::x_greater_power_scope:
+			return one ? "A great power" : "Some of the great powers";
+		case effect::x_neighbor_country_scope:
+			return one ? "One of its neighbors" : (some ? "Some of its neighbors" : "All its neighbors");
+		case effect::x_substate_scope:
+			return one ? "One of its substates" : (some ? "Some of its substates" : "All its substates");
+		case effect::x_core_scope_province:
+			return one ? "A nation with a core there" : (some ? "Some of the nations with a core there" : "All the nations with a core there");
+		case effect::x_owned_scope_nation:
+		case effect::x_owned_scope_state:
+			return one ? "One of its provinces" : (some ? "Some of its provinces" : "All its provinces");
+		case effect::x_core_scope:
+			return one ? "One of its core provinces" : (some ? "Some of its core provinces" : "All its core provinces");
+		case effect::x_neighbor_province_scope:
+		case effect::x_neighbor_province_scope_nation:
+			return one ? "A neighboring province" : (some ? "Some of the neighboring provinces" : "All the neighboring provinces");
+		case effect::x_empty_neighbor_province_scope:
+		case effect::x_empty_neighbor_province_scope_nation:
+			return one ? "An uncolonized province nearby" : "The uncolonized provinces nearby";
+		case effect::x_state_scope:
+			return one ? "One of its states" : (some ? "Some of its states" : "All its states");
+		case effect::region_scope:
+		case effect::region_proper_scope:
+			return "Some provinces";
+		case effect::x_pop_scope_nation:
+		case effect::x_pop_scope_state:
+		case effect::x_pop_scope_province:
+			return one ? "One of its POPs" : (some ? "Some of its POPs" : "Its whole population");
+		case effect::poor_strata_scope_nation:
+		case effect::poor_strata_scope_state:
+		case effect::poor_strata_scope_province:
+			return some ? "Some of the poor" : "The poor";
+		case effect::middle_strata_scope_nation:
+		case effect::middle_strata_scope_state:
+		case effect::middle_strata_scope_province:
+			return some ? "Some of the middle class" : "The middle class";
+		case effect::rich_strata_scope_nation:
+		case effect::rich_strata_scope_state:
+		case effect::rich_strata_scope_province:
+			return some ? "Some of the rich" : "The rich";
+		case effect::pop_type_scope_nation:
+		case effect::pop_type_scope_state:
+		case effect::pop_type_scope_province:
+			return (some ? "Some " : "") + text::produce_simple_string(ws, ws.world.pop_type_get_name(named_in(tval).popt_id));
+		case effect::owner_scope_state:
+		case effect::owner_scope_province:
+		case effect::country_scope_state:
+			return "Its owner";
+		case effect::controller_scope:
+			return "Its occupier";
+		case effect::country_scope_pop:
+			return "Their country";
+		case effect::overlord_scope:
+			return "Its overlord";
+		case effect::sphere_owner_scope:
+			return "Its sphere leader";
+		case effect::cultural_union_scope:
+			return "The nation of its cultural union";
+		case effect::independence_scope:
+			return "The new nation";
+		case effect::flashpoint_tag_scope:
+			return "The nation that wants it";
+		case effect::location_scope:
+			return "Their province";
+		case effect::capital_scope:
+		case effect::capital_scope_province:
+			return "Its capital";
+		case effect::sea_zone_scope:
+			return "The sea next to it";
+		case effect::state_scope_province:
+			return "Its state";
+		case effect::state_scope_pop:
+			return "Their state";
+		default:
+			return "The others";
+		}
+	}
+
+	// All the members of a scope together
+	std::string everybody_in(uint16_t const* tval, std::vector<effect_target> const& on, bool nested, bool but_the_player) {
+		std::string what;
+		auto whose = target_kind::nation;
+		switch(code_of(tval)) {
+		case effect::x_country_scope:
+		case effect::x_country_scope_nation:
+		case effect::x_event_country_scope:
+		case effect::x_decision_country_scope:
+			return but_the_player ? "Every other nation" : "Every nation";
+		case effect::x_event_country_scope_nation:
+		case effect::x_decision_country_scope_nation:
+			return "Every other nation";
+		case effect::x_greater_power_scope:
+			return but_the_player ? "The other great powers" : "The great powers";
+		case effect::x_neighbor_country_scope:
+			what = "Every neighbor";
+			break;
+		case effect::x_substate_scope:
+			what = "Every substate";
+			break;
+		case effect::x_owned_scope_nation:
+			what = "Every province";
+			break;
+		case effect::x_owned_scope_state:
+			what = "Every province";
+			whose = target_kind::state;
+			break;
+		case effect::x_core_scope:
+			what = "Every core province";
+			break;
+		case effect::x_state_scope:
+			what = "Every state";
+			break;
+		default:
+			return std::string();
+		}
+		if(nested || on.size() != 1 || on.front().slot == -1)
+			return what;
+		return what + " of " + within_a_phrase(name_of(whose, on.front().slot));
+	}
+
+	std::string pops_heading(uint16_t const* tval, std::vector<effect_target> const& on, std::vector<int32_t> const& slots,
+			std::vector<int32_t> const& left_out, bool nested) {
+		auto const code = code_of(tval);
+
+		float size = 0.0f;
+		for(auto s : slots)
+			size += ws.world.pop_get_size(trigger::to_pop(s));
+		auto const people = " (" + text::prettify(int64_t(size)) + " people)";
+
+		auto const type_name = [&](int32_t s) {
+			return text::produce_simple_string(ws, ws.world.pop_type_get_name(ws.world.pop_get_poptype(trigger::to_pop(s))));
+		};
+		auto const culture_name = [&](int32_t s) {
+			return text::produce_simple_string(ws, ws.world.culture_get_name(ws.world.pop_get_culture(trigger::to_pop(s))));
+		};
+		auto const religion_name = [&](int32_t s) {
+			return text::produce_simple_string(ws, ws.world.religion_get_name(ws.world.pop_get_religion(trigger::to_pop(s))));
+		};
+
+		if(slots.size() == 1) {
+			auto const home = ws.world.pop_get_province_from_pop_location(trigger::to_pop(slots.front()));
+			return culture_name(slots.front()) + " " + type_name(slots.front())
+				+ (nested ? std::string() : " in " + within_a_phrase(name_of(target_kind::province, trigger::to_generic(home)))) + people;
+		}
+
+		std::string place;
+		auto const home = home_of_pops(code);
+		if(!nested && on.size() == 1 && on.front().slot != -1 && home != target_kind::none)
+			place = (home == target_kind::nation ? " of " : " in ") + within_a_phrase(name_of(home, on.front().slot));
+
+		// one name for each of the different traits: up to three of them, so that the heading stays short
+		auto const traits_of = [&](std::vector<int32_t> const& pops, auto const& trait) {
+			std::vector<int32_t> result;
+			for(auto s : pops)
+				result.push_back(int32_t(trait(trigger::to_pop(s)).index()));
+			keep_different(result);
+			return result;
+		};
+		auto const told_apart_by = [&](auto const& trait, auto const& name) {
+			auto const theirs = traits_of(slots, trait);
+			if(theirs.size() > 3 || !nothing_in_common(theirs, traits_of(left_out, trait)))
+				return std::string();
+			std::vector<std::string> names;
+			for(auto t : theirs) {
+				auto const member = std::find_if(slots.begin(), slots.end(), [&](int32_t s) { return int32_t(trait(trigger::to_pop(s)).index()) == t; });
+				names.push_back(name(*member));
+			}
+			return join_names(names, 0, std::string());
+		};
+		auto const type_of = [&](dcon::pop_id p) { return ws.world.pop_get_poptype(p); };
+		auto const culture_of = [&](dcon::pop_id p) { return ws.world.pop_get_culture(p); };
+		auto const religion_of = [&](dcon::pop_id p) { return ws.world.pop_get_religion(p); };
+		auto const strata_of = [&](int32_t s) {
+			return int32_t(ws.world.pop_type_get_strata(ws.world.pop_get_poptype(trigger::to_pop(s))));
+		};
+
+		static constexpr char const* whole_class[] = { "The poor", "The middle class", "The rich" };
+		static constexpr char const* of_the_class[] = { "Poor ", "Middle-class ", "Rich " };
+		auto strata = strata_in(code);
+		if(strata == -1 && !names_a_pop_type(code) && !left_out.empty()) { // a limit that asks for one class only?
+			auto const first = strata_of(slots.front());
+			if(std::all_of(slots.begin(), slots.end(), [&](int32_t s) { return strata_of(s) == first; })
+				&& std::none_of(left_out.begin(), left_out.end(), [&](int32_t s) { return strata_of(s) == first; }))
+				return whole_class[std::clamp(first, 0, 2)] + place + people;
+		}
+		strata = std::min(strata, 2);
+
+		auto const everybody = names_a_pop_type(code) ? type_name(slots.front())
+			: (strata != -1 ? std::string(whole_class[strata]) : std::string("The whole population"));
+		if(left_out.empty())
+			return everybody + place + people;
+
+		auto const kind = strata != -1 ? std::string(of_the_class[strata]) : std::string();
+		auto const noun = names_a_pop_type(code) ? type_name(slots.front()) : std::string("POPs");
+		if(!names_a_pop_type(code)) {
+			if(auto const types = told_apart_by(type_of, type_name); !types.empty())
+				return types + place + people;
+		}
+		if(auto const cultures = told_apart_by(culture_of, culture_name); !cultures.empty())
+			return kind + cultures + " " + noun + place + people;
+		auto const accepted = [&](int32_t s) { return bool(ws.world.pop_get_is_primary_or_accepted_culture(trigger::to_pop(s))); };
+		if(std::none_of(slots.begin(), slots.end(), accepted) && std::all_of(left_out.begin(), left_out.end(), accepted))
+			return kind + noun + " without an accepted culture" + place + people;
+		if(std::all_of(slots.begin(), slots.end(), accepted) && std::none_of(left_out.begin(), left_out.end(), accepted))
+			return kind + noun + " of the accepted cultures" + place + people;
+		if(auto const religions = told_apart_by(religion_of, religion_name); !religions.empty())
+			return kind + religions + " " + noun + place + people;
+		if(strata != -1)
+			return "Some of the " + std::string(whole_class[strata] + 4) + place + people;
+		return "Some " + noun + place + people;
+	}
+
+	std::string heading_of(uint16_t const* tval, std::vector<effect_target> const& on, std::vector<effect_target> const& reached,
+			std::vector<int32_t> left_out, target_kind kind, bool nested) {
+		auto const code = code_of(tval);
+
+		std::vector<int32_t> slots;
+		for(auto const& t : reached)
+			slots.push_back(t.slot);
+		keep_different(slots);
+		if(slots.front() == -1)
+			return unknown_heading(tval);
+		if(kind == target_kind::pop)
+			return pops_heading(tval, on, slots, left_out, nested);
+		keep_different(left_out);
+
+		if(left_out.empty()) {
+			if(code == effect::region_scope) {
+				if(auto const region = ws.world.state_definition_get_name(named_in(tval).state_id); ws.key_is_localized(region))
+					return text::produce_simple_string(ws, region);
+			} else if(code == effect::region_proper_scope) {
+				if(auto const region = ws.world.region_get_name(named_in(tval).reg_id); ws.key_is_localized(region))
+					return text::produce_simple_string(ws, region);
+			}
+		}
+		if(slots.size() == 1) {
+			auto const name = name_of(kind, slots.front());
+			return reached.size() == 1 ? name : name + " (" + std::to_string(reached.size()) + " times)";
+		}
+
+		constexpr size_t names_at_most = 4;
+		if(slots.size() > names_at_most) {
+			auto const player = trigger::to_generic(ws.local_player_nation);
+			if(kind == target_kind::nation) { // whatever the script looks at, these have a name of their own
+				std::vector<int32_t> powers;
+				for(auto const& n : ws.great_nations)
+					powers.push_back(trigger::to_generic(n.nation));
+				keep_different(powers);
+				if(slots == powers)
+					return "The great powers";
+				powers.erase(std::remove(powers.begin(), powers.end(), player), powers.end());
+				if(slots == powers)
+					return "The other great powers";
+			}
+			bool const but_the_player = kind == target_kind::nation && left_out.size() == 1 && left_out.front() == player;
+			if(left_out.empty() || but_the_player) {
+				if(auto everybody = everybody_in(tval, on, nested, but_the_player); !everybody.empty())
+					return everybody;
+			}
+		}
+
+		// the best known ones first
+		auto const comes_before = [&](int32_t a, int32_t b) {
+			if(kind == target_kind::nation) {
+				auto const rank_a = ws.world.nation_get_rank(trigger::to_nation(a));
+				auto const rank_b = ws.world.nation_get_rank(trigger::to_nation(b));
+				return rank_a != rank_b ? rank_a < rank_b : a < b;
+			}
+			auto const people_in = [&](int32_t s) {
+				return kind == target_kind::province ? ws.world.province_get_demographics(trigger::to_prov(s), demographics::total)
+					: ws.world.state_instance_get_demographics(trigger::to_state(s), demographics::total);
+			};
+			auto const people_a = people_in(a);
+			auto const people_b = people_in(b);
+			return people_a != people_b ? people_a > people_b : a < b;
+		};
+		std::sort(slots.begin(), slots.end(), comes_before);
+		size_t const shown = slots.size() > names_at_most ? names_at_most - 1 : slots.size();
+		std::vector<std::string> names;
+		for(size_t i = 0; i < shown; ++i)
+			names.push_back(name_of(kind, slots[i]));
+		return join_names(names, slots.size() - shown,
+				kind == target_kind::nation ? "nation" : (kind == target_kind::state ? "state" : "province"));
+	}
+
+	//
+	// The lines
+	//
+
+	static effect_target what_they_share(std::vector<effect_target> const& on) {
+		auto common = on.front();
+		for(auto const& t : on) {
+			if(t.slot != common.slot)
+				common.slot = -1;
+			if(t.this_slot != common.this_slot)
+				common.this_slot = -1;
+			if(t.from_slot != common.from_slot)
+				common.from_slot = -1;
+		}
+		return common;
+	}
+
+	// Scripts often take away a modifier that is not there
+	bool ends_nothing(uint16_t const* tval, std::vector<effect_target> const& on) {
+		auto const code = code_of(tval);
+		if(code != effect::remove_country_modifier && code != effect::remove_province_modifier && code != effect::remove_province_modifier_state)
+			return false;
+		if(moment == effect_moment::past)
+			return true; // nobody knows any more
+		auto const modifier = trigger::payload(tval[1]).mod_id;
+		bool found = false;
+		auto const look_at_province = [&](dcon::province_id p) {
+			for(auto const& m : ws.world.province_get_current_modifiers(p))
+				found = found || m.mod_id == modifier;
+		};
+		for(auto const& t : on) {
+			if(t.slot == -1) {
+				found = true;
+			} else if(code == effect::remove_country_modifier) {
+				for(auto const& m : ws.world.nation_get_current_modifiers(trigger::to_nation(t.slot)))
+					found = found || m.mod_id == modifier;
+			} else if(code == effect::remove_province_modifier) {
+				look_at_province(trigger::to_prov(t.slot));
+			} else {
+				province::for_each_province_in_state_instance(ws, trigger::to_state(t.slot), look_at_province);
+			}
+		}
+		return !found;
+	}
+
+	void add_inside(uint16_t const* tval, std::vector<effect_target>& on, target_kind kind, bool nested, std::vector<effect_line>& lines) {
+		for_each_inside(tval, [&](uint16_t const* inner) { add_effect(inner, on, kind, nested, lines); });
+	}
+
+	void add_effect(uint16_t const* tval, std::vector<effect_target>& on, target_kind kind, bool nested, std::vector<effect_line>& lines) {
+		auto const code = code_of(tval);
+
+		if(code < effect::first_scope_code) {
+			if((!is_script_note(code) || ws.cheat_data.show_province_id_tooltip) && !ends_nothing(tval, on)) {
+				effect_line line;
+				line.tval = tval;
+				line.on = what_they_share(on);
+				lines.push_back(std::move(line));
+			}
+			for(auto& t : on)
+				t.r_lo += numbers_used(tval, t);
+			return;
+		}
+
+		if(code == effect::random_list_scope) {
+			effect_line list;
+			list.heading = "One of the following";
+			list.one_of = true;
+			for_each_outcome(tval, [&](int32_t weight, uint16_t const* outcome) {
+				if(weight <= 0)
+					return;
+				std::vector<effect_target> drawn;
+				for(auto const& t : on)
+					drawn.push_back(effect_target{ t.slot, t.this_slot, t.from_slot, t.r_lo, t.r_hi + 1, false });
+				effect_line one;
+				one.heading = percent(100.0f * float(weight) / float(std::max(int32_t(tval[2]), 1))) + " chance of";
+				add_effect(outcome, drawn, kind, nested, one.inside);
+				list.inside.push_back(std::move(one));
+			});
+			lines.push_back(std::move(list));
+			for(auto& t : on)
+				t.r_lo += numbers_used(tval, t);
+			return;
+		}
+
+		float lowest_chance = 100.0f;
+		float highest_chance = 0.0f;
+		if(code == effect::random_scope || code == effect::random_by_modifier_scope) {
+			for(auto const& t : on) {
+				auto const chance = std::clamp(chance_of(tval, t), 0.0f, 100.0f);
+				lowest_chance = std::min(lowest_chance, chance);
+				highest_chance = std::max(highest_chance, chance);
+			}
+		}
+
+		std::vector<effect_target> reached;
+		std::vector<int32_t> left_out;
+		for(auto& t : on)
+			t.r_lo += expand(tval, t, reached, left_out);
+
+		if(code == effect::x_event_country_scope || code == effect::x_event_country_scope_nation) { // nothing to see on a nation that is gone
+			auto const is_gone = [&](int32_t slot) {
+				return slot != -1 && ws.world.nation_get_owned_province_count(trigger::to_nation(slot)) == 0;
+			};
+			reached.erase(std::remove_if(reached.begin(), reached.end(), [&](effect_target const& t) { return is_gone(t.slot); }), reached.end());
+			left_out.erase(std::remove_if(left_out.begin(), left_out.end(), is_gone), left_out.end());
+		}
+		if(reached.empty())
+			return;
+
+		effect_line group;
+		auto const kind_there = kind_of(code);
+		if(code == effect::random_scope || code == effect::random_by_modifier_scope) {
+			if(highest_chance <= 0.0f)
+				return;
+			if(lowest_chance >= 100.0f)
+				return add_inside(tval, reached, kind, nested, lines);
+			group.heading = (percent(lowest_chance) == percent(highest_chance) ? std::string() : percent(lowest_chance) + " to ")
+				+ percent(highest_chance) + " chance of";
+			add_inside(tval, reached, kind, nested, group.inside);
+		} else if(kind_there == target_kind::none) {
+			if(moment == effect_moment::past && has_limit(tval)) {
+				group.heading = "In some cases";
+				add_inside(tval, reached, kind, nested, group.inside);
+			} else if(reached.size() == on.size() || kind == target_kind::none) {
+				return add_inside(tval, reached, kind, nested, lines);
+			} else { // only some of them meet the condition
+				std::vector<effect_target> const nobody{};
+				group.heading = kind == target_kind::pop ? pops_heading(tval, nobody, different_slots(reached), others_than(reached, on), true)
+					: heading_of(tval, nobody, reached, std::vector<int32_t>{}, kind, true);
+				group.by_name = true;
+				add_inside(tval, reached, kind, true, group.inside);
+			}
+		} else {
+			bool const is_this = code == effect::this_scope_nation || code == effect::this_scope_state || code == effect::this_scope_province
+				|| code == effect::this_scope_pop;
+			bool const same_one = on.size() == 1 && reached.size() == 1 && on.front().slot != -1 && reached.front().slot == on.front().slot
+				&& (kind == kind_there || (kind == target_kind::none && is_this));
+			if(same_one)
+				return add_inside(tval, reached, kind_there, nested, lines);
+			group.heading = heading_of(tval, on, reached, left_out, kind_there, nested);
+			group.by_name = true;
+			group.one_name = kind_there != target_kind::pop && reached.front().slot != -1 && different_slots(reached).size() == 1;
+			add_inside(tval, reached, kind_there, true, group.inside);
+		}
+		lines.push_back(std::move(group));
+	}
+
+	static std::vector<int32_t> different_slots(std::vector<effect_target> const& targets) {
+		std::vector<int32_t> slots;
+		for(auto const& t : targets)
+			slots.push_back(t.slot);
+		keep_different(slots);
+		return slots;
+	}
+	static std::vector<int32_t> others_than(std::vector<effect_target> const& some, std::vector<effect_target> const& all) {
+		auto const those = different_slots(some);
+		auto others = different_slots(all);
+		others.erase(std::remove_if(others.begin(), others.end(), [&](int32_t s) { return std::binary_search(those.begin(), those.end(), s); }), others.end());
+		return others;
+	}
+
+	void write_effect(effect_line const& line, text::layout_base& layout, int32_t indentation) {
+		effect_functions[code_of(line.tval)](ws, line.tval, layout, line.on.slot, line.on.this_slot, line.on.from_slot, line.on.r_lo,
+				line.on.r_hi, indentation);
+	}
+
+	// Takes out what has nothing to tell to the player, and joins what is said about the same ones
+	void tidy(std::vector<effect_line>& lines, text::layout_parameters const& like) {
+		std::vector<effect_line> kept;
+		auto const keep = [&](effect_line&& line) {
+			if(!kept.empty() && line.by_name && kept.back().by_name && kept.back().heading == line.heading) {
+				for(auto& more : line.inside)
+					kept.back().inside.push_back(std::move(more));
+			} else {
+				kept.push_back(std::move(line));
+			}
+		};
+		for(auto& line : lines) {
+			if(line.tval) {
+				text::layout trial;
+				auto writes_there = text::create_endless_layout(ws, trial, like);
+				write_effect(line, writes_there, 0);
+				if(!trial.contents.empty())
+					kept.push_back(std::move(line));
+				continue;
+			}
+			tidy(line.inside, like);
+			if(line.inside.empty())
+				continue;
+			bool const only_a_detour = line.by_name // such as the owner of a province that is only there to find that owner
+				&& std::all_of(line.inside.begin(), line.inside.end(), [](effect_line const& l) { return l.one_name; });
+			if(only_a_detour || (line.one_of && line.inside.size() == 1)) {
+				std::vector<effect_line> only = std::move(line.inside);
+				for(auto& l : only)
+					keep(std::move(l));
+			} else {
+				keep(std::move(line));
+			}
+		}
+		lines = std::move(kept);
+	}
+
+	void write(std::vector<effect_line> const& lines, text::layout_base& layout, int32_t indentation) {
+		for(auto const& line : lines) {
+			if(line.tval) {
+				write_effect(line, layout, indentation);
+				continue;
+			}
+			auto box = text::open_layout_box(layout, indentation);
+			text::add_to_layout_box(ws, layout, box, line.heading + ":",
+					layout.fixed_parameters.color == text::text_color::black ? text::text_color::black : text::text_color::yellow);
+			text::close_layout_box(layout, box);
+			write(line.inside, layout, indentation + indentation_amount);
+		}
+	}
+};
 
 #undef EFFECT_DISPLAY_PARAMS
+
+// Returns false when there is nothing to tell
+bool describe(sys::state& state, text::layout_base& layout, dcon::effect_key k, effect_target const& root, effect_moment moment) {
+	if(!k)
+		return false;
+	effect_reader reader{ state, moment };
+	std::vector<effect_target> on{ root };
+	std::vector<effect_line> lines;
+	reader.add_effect(state.effect_data.data() + state.effect_data_indices[k.index() + 1], on, target_kind::none, false, lines);
+	reader.tidy(lines, layout.fixed_parameters);
+	reader.write(lines, layout, 0);
+	return !lines.empty();
+}
 
 } // namespace effect_tooltip
 
 void effect_description(sys::state& state, text::layout_base& layout, dcon::effect_key k, int32_t primary_slot, int32_t this_slot,
 		int32_t from_slot, uint32_t r_lo, uint32_t r_hi) {
-	if(!k)
+	if(!effect_tooltip::describe(state, layout, k, effect_tooltip::effect_target{ primary_slot, this_slot, from_slot, r_lo, r_hi, false }, effect_tooltip::effect_moment::next))
 		text::add_line(state, layout, "no_effect");
-	else
-		effect_tooltip::internal_make_effect_description(state, state.effect_data.data() + state.effect_data_indices[k.index() + 1], layout, primary_slot, this_slot, from_slot, r_lo, r_hi, 0);
+}
+
+void possible_effect_description(sys::state& state, text::layout_base& layout, dcon::effect_key k, int32_t primary_slot, int32_t this_slot,
+		int32_t from_slot, uint32_t r_lo, uint32_t r_hi) {
+	if(!effect_tooltip::describe(state, layout, k, effect_tooltip::effect_target{ primary_slot, this_slot, from_slot, r_lo, r_hi, false }, effect_tooltip::effect_moment::possible))
+		text::add_line(state, layout, "no_effect");
+}
+
+bool past_effect_description(sys::state& state, text::layout_base& layout, dcon::effect_key k, int32_t primary_slot, int32_t this_slot,
+		int32_t from_slot, uint32_t r_lo, uint32_t r_hi) {
+	return effect_tooltip::describe(state, layout, k, effect_tooltip::effect_target{ primary_slot, this_slot, from_slot, r_lo, r_hi, false }, effect_tooltip::effect_moment::past);
 }
 
 } // namespace ui

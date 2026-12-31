@@ -1,4 +1,5 @@
 #include "gui_event.hpp"
+#include "gui_effect_tooltips.hpp"
 #include "gui_leader_select.hpp"
 #include "gui_message_type_window.hpp"
 #include "gui_politics_window.hpp"
@@ -458,7 +459,7 @@ void event_desc_text::on_update(sys::state& state) noexcept {
 		auto phe = std::get<event::pending_human_n_event>(content);
 		auto imm = state.world.national_event_get_immediate_effect(phe.e);
 		if(imm) {
-			effect_description(state, contents, imm, phe.primary_slot, trigger::to_generic(phe.n), phe.from_slot, phe.r_lo, phe.r_hi);
+			past_effect_description(state, contents, imm, phe.primary_slot, trigger::to_generic(phe.n), phe.from_slot, phe.r_lo, phe.r_hi);
 			for(auto& l : delegate->internal_layout.contents) {
 				if(l.color == (delegate->black_text ? text::text_color::white : text::text_color::black)) //Invert colours
 					l.color = delegate->black_text ? text::text_color::black : text::text_color::white;
@@ -468,7 +469,7 @@ void event_desc_text::on_update(sys::state& state) noexcept {
 		auto phe = std::get<event::pending_human_f_n_event>(content);
 		auto imm = state.world.free_national_event_get_immediate_effect(phe.e);
 		if(imm) {
-			effect_description(state, contents, imm, trigger::to_generic(phe.n), trigger::to_generic(phe.n), -1, phe.r_lo, phe.r_hi);
+			past_effect_description(state, contents, imm, trigger::to_generic(phe.n), trigger::to_generic(phe.n), -1, phe.r_lo, phe.r_hi);
 			for(auto& l : delegate->internal_layout.contents) {
 				if(l.color == (delegate->black_text ? text::text_color::white : text::text_color::black)) //Invert colours
 					l.color = delegate->black_text ? text::text_color::black : text::text_color::white;
@@ -478,7 +479,7 @@ void event_desc_text::on_update(sys::state& state) noexcept {
 		auto phe = std::get<event::pending_human_p_event>(content);
 		auto imm = state.world.provincial_event_get_immediate_effect(phe.e);
 		if(imm) {
-			effect_description(state, contents, imm, trigger::to_generic(phe.p), trigger::to_generic(phe.p), phe.from_slot, phe.r_lo, phe.r_hi);
+			past_effect_description(state, contents, imm, trigger::to_generic(phe.p), trigger::to_generic(phe.p), phe.from_slot, phe.r_lo, phe.r_hi);
 			for(auto& l : delegate->internal_layout.contents) {
 				if(l.color == (delegate->black_text ? text::text_color::white : text::text_color::black)) //Invert colours
 					l.color = delegate->black_text ? text::text_color::black : text::text_color::white;
@@ -488,7 +489,7 @@ void event_desc_text::on_update(sys::state& state) noexcept {
 		auto phe = std::get<event::pending_human_f_p_event>(content);
 		auto imm = state.world.free_provincial_event_get_immediate_effect(phe.e);
 		if(imm) {
-			effect_description(state, contents, imm, trigger::to_generic(phe.p), trigger::to_generic(phe.p), -1, phe.r_lo, phe.r_hi);
+			past_effect_description(state, contents, imm, trigger::to_generic(phe.p), trigger::to_generic(phe.p), -1, phe.r_lo, phe.r_hi);
 			for(auto& l : delegate->internal_layout.contents) {
 				if(l.color == (delegate->black_text ? text::text_color::white : text::text_color::black)) //Invert colours
 					l.color = delegate->black_text ? text::text_color::black : text::text_color::white;

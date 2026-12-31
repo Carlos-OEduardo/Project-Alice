@@ -82,17 +82,25 @@ public:
 	}
 	void on_update(sys::state& state) noexcept override;
 };
-class event_requirements_icon : public image_element_base {
+class event_requirements_icon : public image_element_base { // of use only to those who write events
 public:
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
+		return state.cheat_data.show_province_id_tooltip ? tooltip_behavior::variable_tooltip : tooltip_behavior::no_tooltip;
+	}
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		if(state.cheat_data.show_province_id_tooltip)
+			image_element_base::render(state, x, y);
 	}
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override;
 };
-class event_odds_icon : public image_element_base {
+class event_odds_icon : public image_element_base { // of use only to those who write events
 public:
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
+		return state.cheat_data.show_province_id_tooltip ? tooltip_behavior::variable_tooltip : tooltip_behavior::no_tooltip;
+	}
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		if(state.cheat_data.show_province_id_tooltip)
+			image_element_base::render(state, x, y);
 	}
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override;
 };
