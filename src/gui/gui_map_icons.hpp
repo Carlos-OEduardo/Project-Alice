@@ -23,6 +23,11 @@ struct unit_counter_province {
 	dcon::province_id id;
 };
 
+// the part of the counter of some units that reacts to the mouse
+struct unit_counter_button {
+	element_base* button = nullptr;
+};
+
 template<bool IsNear>
 class port_ex_bg : public button_element_base {
 	bool visible = false;
@@ -449,6 +454,8 @@ public:
 
 class map_plate : public window_element_base {
 public:
+	element_base* button = nullptr;
+
 	void on_create(sys::state& state) noexcept override {
 		window_element_base::on_create(state);
 		base_data.flags &= ~uint8_t(element_data::orientation_mask); // the counter says where it goes
@@ -457,9 +464,13 @@ public:
 
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
 		if(name == "unit_panel_bg") {
-			return make_element_by_type<plate_unit_background>(state, id);
+			auto ptr = make_element_by_type<plate_unit_background>(state, id);
+			button = ptr.get();
+			return ptr;
 		} else if(name == "combat_panel_bg") {
-			return make_element_by_type<plate_button<button_element_base>>(state, id);
+			auto ptr = make_element_by_type<plate_button<button_element_base>>(state, id);
+			button = ptr.get();
+			return ptr;
 		} else if(name == "unit_panel_color") {
 			return make_element_by_type<plate_color>(state, id);
 		} else if(name == "unit_strength" || name == "unit_strengthl") {
@@ -658,14 +669,14 @@ public:
 	bool populated = false;
 
 	dcon::province_id prov;
-	element_base* units = nullptr;
-	element_base* battle = nullptr;
-	element_base* siege = nullptr;
+	map_plate* units = nullptr;
+	map_plate* battle = nullptr;
+	map_plate* siege = nullptr;
 
 	plate_contents contents;
 
 	void on_create(sys::state& state) noexcept override {
-		auto const add = [&](std::unique_ptr<element_base> plate) {
+		auto const add = [&](std::unique_ptr<map_plate> plate) {
 			auto const result = plate.get();
 			if(plate)
 				add_child_to_front(std::move(plate));
@@ -744,6 +755,10 @@ public:
 			return message_result::consumed;
 		} else if(payload.holds_type<unit_counter_province>()) {
 			payload.emplace<unit_counter_province>(unit_counter_province{ prov });
+			return message_result::consumed;
+		} else if(payload.holds_type<unit_counter_button>()) {
+			auto const plate = battle && battle->is_visible() ? battle : units;
+			payload.emplace<unit_counter_button>(unit_counter_button{ visible && populated && plate ? plate->button : nullptr });
 			return message_result::consumed;
 		} else if(payload.holds_type<plate_contents*>()) {
 			payload.emplace<plate_contents*>(&contents);
