@@ -104,10 +104,10 @@ inline constexpr plain_words plain_effect_words[] = {
 	{ "move_capital_to", "The capital moves to" },
 	{ "move_pop_to", "They move to $text$" },
 	{ "naval_base_level", "Naval base level:" },
-	{ "o_add_modifier", "Its owner gets $text$" },
-	{ "o_add_modifier_until", "Its owner gets $text$ until $date$" },
-	{ "o_add_to_treasury", "to the treasury of its owner" },
-	{ "o_relations_with", "Relations of its owner with $text$:" },
+	{ "o_add_modifier", "Gets $text$" },
+	{ "o_add_modifier_until", "Gets $text$ until $date$" },
+	{ "o_add_to_treasury", "to the treasury" },
+	{ "o_relations_with", "Relations with $text$:" },
 	{ "of_type", "Rebels: $text$" },
 	{ "owner_primary_culture", "the primary culture of the country" },
 	{ "perform_nationalization", "All foreign investments are nationalized" },
@@ -135,6 +135,7 @@ inline constexpr plain_words plain_effect_words[] = {
 	{ "scaled_ideology", " among the $text$ POPs" },
 	{ "scaled_support", " among the supporters of $text$" },
 	{ "scaled_unemployment", " among the unemployed" },
+	{ "stockpile_of", "$text$ in the national stockpile:" },
 	{ "support_for_blank", "Support for $text$:" },
 	{ "this_nation", "this country" },
 	{ "this_nation_culture", "the primary culture of this country" },
@@ -4594,7 +4595,6 @@ uint32_t ef_scaled_militancy_issue(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
 		effect_text(ws, layout, box, "scaled_support", m);
@@ -4608,7 +4608,6 @@ uint32_t ef_scaled_militancy_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
 		effect_text(ws, layout, box, "scaled_ideology", m);
@@ -4621,7 +4620,6 @@ uint32_t ef_scaled_militancy_unemployment(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
@@ -4634,7 +4632,6 @@ uint32_t ef_scaled_consciousness_issue(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
 		effect_text(ws, layout, box, "scaled_support", m);
@@ -4648,7 +4645,6 @@ uint32_t ef_scaled_consciousness_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
 		effect_text(ws, layout, box, "scaled_ideology", m);
@@ -4661,7 +4657,6 @@ uint32_t ef_scaled_consciousness_unemployment(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
@@ -4674,7 +4669,6 @@ uint32_t ef_scaled_militancy_nation_issue(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
 		effect_text(ws, layout, box, "scaled_support", m);
@@ -4688,7 +4682,6 @@ uint32_t ef_scaled_militancy_nation_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
 		effect_text(ws, layout, box, "scaled_ideology", m);
@@ -4701,7 +4694,6 @@ uint32_t ef_scaled_militancy_nation_unemployment(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
@@ -4714,7 +4706,6 @@ uint32_t ef_scaled_consciousness_nation_issue(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
 		effect_text(ws, layout, box, "scaled_support", m);
@@ -4728,7 +4719,6 @@ uint32_t ef_scaled_consciousness_nation_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
 		effect_text(ws, layout, box, "scaled_ideology", m);
@@ -4741,7 +4731,6 @@ uint32_t ef_scaled_consciousness_nation_unemployment(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
@@ -4754,7 +4743,6 @@ uint32_t ef_scaled_militancy_state_issue(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
 		effect_text(ws, layout, box, "scaled_support", m);
@@ -4768,7 +4756,6 @@ uint32_t ef_scaled_militancy_state_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
 		effect_text(ws, layout, box, "scaled_ideology", m);
@@ -4781,7 +4768,6 @@ uint32_t ef_scaled_militancy_state_unemployment(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
@@ -4794,7 +4780,6 @@ uint32_t ef_scaled_consciousness_state_issue(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
 		effect_text(ws, layout, box, "scaled_support", m);
@@ -4808,7 +4793,6 @@ uint32_t ef_scaled_consciousness_state_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
 		effect_text(ws, layout, box, "scaled_ideology", m);
@@ -4821,7 +4805,6 @@ uint32_t ef_scaled_consciousness_state_unemployment(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
@@ -4834,7 +4817,6 @@ uint32_t ef_scaled_militancy_province_issue(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
 		effect_text(ws, layout, box, "scaled_support", m);
@@ -4848,7 +4830,6 @@ uint32_t ef_scaled_militancy_province_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
 		effect_text(ws, layout, box, "scaled_ideology", m);
@@ -4861,7 +4842,6 @@ uint32_t ef_scaled_militancy_province_unemployment(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		std::string t = text::produce_simple_string(ws, "militancy");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, false, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
@@ -4874,7 +4854,6 @@ uint32_t ef_scaled_consciousness_province_issue(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.issue_option_get_name(trigger::payload(tval[1]).opt_id));
 		effect_text(ws, layout, box, "scaled_support", m);
@@ -4888,7 +4867,6 @@ uint32_t ef_scaled_consciousness_province_ideology(EFFECT_DISPLAY_PARAMS) {
 		text::substitution_map m;
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		text::add_to_substitution_map(m, text::variable_type::text, ws.world.ideology_get_name(trigger::payload(tval[1]).ideo_id));
 		effect_text(ws, layout, box, "scaled_ideology", m);
@@ -4901,7 +4879,6 @@ uint32_t ef_scaled_consciousness_province_unemployment(EFFECT_DISPLAY_PARAMS) {
 		auto box = text::open_layout_box(layout, indentation);
 		std::string t = text::produce_simple_string(ws, "consciousness");
 		display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 1) }, true, ws, layout, box);
-		text::add_space_to_layout_box(ws, layout, box);
 		text::add_to_layout_box(ws, layout, box, t);
 		effect_text(ws, layout, box, "scaled_unemployment");
 		text::close_layout_box(layout, box);
@@ -4909,40 +4886,29 @@ uint32_t ef_scaled_consciousness_province_unemployment(EFFECT_DISPLAY_PARAMS) {
 	return 0;
 }
 uint32_t ef_variable_good_name(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto amount = trigger::read_float_from_payload(tval + 2);
-		auto box = text::open_layout_box(layout, indentation);
-
-		display_value(text::fp_one_place{ amount }, true, ws, layout, box);
-
-		auto cid = trigger::payload(tval[1]).com_id;
-		std::string padding = cid.index() < 10 ? "0" : "";
-		std::string description = "@$" + padding + std::to_string(cid.index());
-		text::add_unparsed_text_to_layout_box(ws, layout, box, description);
-
-		text::substitution_map m;
-		text::add_to_substitution_map(m, text::variable_type::text, ws.world.commodity_get_name(trigger::payload(tval[1]).com_id));
-		effect_text(ws, layout, box, "stockpile_of", m);
-		text::close_layout_box(layout, box);
-	}
+	auto const good = trigger::payload(tval[1]).com_id;
+	auto box = text::open_layout_box(layout, indentation);
+	text::add_unparsed_text_to_layout_box(ws, layout, box, std::string("@$") + (good.index() < 10 ? "0" : "") + std::to_string(good.index()));
+	text::add_space_to_layout_box(ws, layout, box);
+	text::substitution_map m;
+	text::add_to_substitution_map(m, text::variable_type::text, ws.world.commodity_get_name(good));
+	effect_text(ws, layout, box, "stockpile_of", m);
+	text::add_space_to_layout_box(ws, layout, box);
+	display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
+	text::close_layout_box(layout, box);
 	return 0;
 }
 uint32_t ef_variable_good_name_province(EFFECT_DISPLAY_PARAMS) {
-	{
-		auto amount = trigger::read_float_from_payload(tval + 2);
-		auto box = text::open_layout_box(layout, indentation);
-		display_value(text::fp_one_place{ amount }, true, ws, layout, box);
-
-		auto cid = trigger::payload(tval[1]).com_id;
-		std::string padding = cid.index() < 10 ? "0" : "";
-		std::string description = "@$" + padding + std::to_string(cid.index());
-		text::add_unparsed_text_to_layout_box(ws, layout, box, description);
-
-		text::substitution_map m;
-		text::add_to_substitution_map(m, text::variable_type::text, ws.world.commodity_get_name(trigger::payload(tval[1]).com_id));
-		effect_text(ws, layout, box, "stockpile_of", m);
-		text::close_layout_box(layout, box);
-	}
+	auto const good = trigger::payload(tval[1]).com_id;
+	auto box = text::open_layout_box(layout, indentation);
+	text::add_unparsed_text_to_layout_box(ws, layout, box, std::string("@$") + (good.index() < 10 ? "0" : "") + std::to_string(good.index()));
+	text::add_space_to_layout_box(ws, layout, box);
+	text::substitution_map m;
+	text::add_to_substitution_map(m, text::variable_type::text, ws.world.commodity_get_name(good));
+	effect_text(ws, layout, box, "stockpile_of", m);
+	text::add_space_to_layout_box(ws, layout, box);
+	display_value(text::fp_one_place{ trigger::read_float_from_payload(tval + 2) }, true, ws, layout, box);
+	text::close_layout_box(layout, box);
 	return 0;
 }
 uint32_t ef_define_general(EFFECT_DISPLAY_PARAMS) {
@@ -6318,6 +6284,42 @@ struct effect_reader {
 		}
 	}
 
+	// What a script does to a province, but falls on the country that owns it
+	static bool falls_on_the_owner(uint16_t code) {
+		switch(code) {
+		case effect::add_country_modifier_province:
+		case effect::add_country_modifier_province_no_duration:
+		case effect::relation_province:
+		case effect::relation_province_this_nation:
+		case effect::relation_province_this_province:
+		case effect::relation_province_from_nation:
+		case effect::relation_province_from_province:
+		case effect::relation_province_reb:
+		case effect::treasury_province:
+		case effect::variable_good_name_province:
+		case effect::nationalvalue_province:
+		case effect::social_reform_province:
+		case effect::political_reform_province:
+		case effect::release_vassal_province:
+		case effect::release_vassal_province_this_nation:
+		case effect::release_vassal_province_this_province:
+		case effect::release_vassal_province_from_nation:
+		case effect::release_vassal_province_from_province:
+		case effect::release_vassal_province_reb:
+		case effect::country_event_province_this_nation:
+		case effect::country_event_immediate_province_this_nation:
+		case effect::country_event_province_this_state:
+		case effect::country_event_immediate_province_this_state:
+		case effect::country_event_province_this_province:
+		case effect::country_event_immediate_province_this_province:
+		case effect::country_event_province_this_pop:
+		case effect::country_event_immediate_province_this_pop:
+			return true;
+		default:
+			return false;
+		}
+	}
+
 	static target_kind kind_of(uint16_t code) {
 		switch(code) {
 		case effect::generic_scope:
@@ -6848,6 +6850,8 @@ struct effect_reader {
 
 	// Those whom the lots or the conditions do not tell
 	std::string unknown_heading(uint16_t const* tval) {
+		if(falls_on_the_owner(code_of(tval)))
+			return "Its owner";
 		bool const one = picks_one(tval);
 		bool const some = has_limit(tval);
 		switch(code_of(tval)) {
@@ -7204,6 +7208,22 @@ struct effect_reader {
 		return !found;
 	}
 
+	effect_line under_the_owner(effect_line&& line, std::vector<effect_target> const& provinces, bool nested) {
+		std::vector<effect_target> owners;
+		for(auto const& t : provinces) {
+			auto owner = t;
+			if(t.slot != -1)
+				owner.slot = trigger::to_generic(ws.world.province_get_nation_from_province_ownership(trigger::to_prov(t.slot)));
+			owners.push_back(owner);
+		}
+		effect_line group;
+		group.heading = heading_of(line.tval, provinces, owners, std::vector<int32_t>{}, target_kind::nation, nested);
+		group.by_name = true;
+		group.one_name = owners.front().slot != -1 && different_slots(owners).size() == 1;
+		group.inside.push_back(std::move(line));
+		return group;
+	}
+
 	void add_inside(uint16_t const* tval, std::vector<effect_target>& on, target_kind kind, bool nested, std::vector<effect_line>& lines) {
 		for_each_inside(tval, [&](uint16_t const* inner) { add_effect(inner, on, kind, nested, lines); });
 	}
@@ -7216,7 +7236,7 @@ struct effect_reader {
 				effect_line line;
 				line.tval = tval;
 				line.on = what_they_share(on);
-				lines.push_back(std::move(line));
+				lines.push_back(falls_on_the_owner(code) ? under_the_owner(std::move(line), on, nested) : std::move(line));
 			}
 			for(auto& t : on)
 				t.r_lo += numbers_used(tval, t);
