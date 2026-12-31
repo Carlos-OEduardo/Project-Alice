@@ -89,7 +89,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [AVX2, AVX512]
+        include:
+          - arch: SSE
+            flag: -march=nehalem
+          - arch: AVX2
+            flag: /arch:AVX2
+          - arch: AVX512
+            flag: /arch:AVX512
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,8 +107,8 @@ jobs:
           files='CMakeLists.txt dependencies/DataContainerGenerator/CMakeLists.txt ParserGenerator/CMakeLists.txt FifInterfaceGenerator/CMakeLists.txt'
           # The compiler of this machine is older than some of the warning options, and warnings must not stop the build
           sed -i -e 's# /WX # #g' -e 's# -Wno-unique-object-duplication##g' -e 's# -Wno-nrvo##g' $files
-          sed -i -e 's#/arch:AVX2#/arch:${{ matrix.arch }}#g' CMakeLists.txt
-          grep -c -F '/arch:${{ matrix.arch }}' CMakeLists.txt
+          sed -i -e 's#/arch:AVX2#${{ matrix.flag }}#g' CMakeLists.txt
+          grep -c -F -e '${{ matrix.flag }}' CMakeLists.txt
           ! grep -n -F '/WX' $files
 
       - name: Configure
