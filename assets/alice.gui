@@ -5298,13 +5298,19 @@ guiTypes = {
     
     windowType = {
         name = "table_production_methods"
-        position = { 80 60 }	
-        size = { 800 540 }
+        position = { 112 60 }	
+        size = { 799 540 }
+        
+        iconType = {
+            name = "vic_paper_production"
+            spriteType = "vic_prod_paper"
+            position = { x=0 y=0 }
+        }
         
         listboxType = {
             name = "table_production_methods_body"
-            position = { 0 40 }	
-            size = { 800 500 }
+            position = { 0 24 }	
+            size = { 799 500 }
         }
         
         extends = "country_production"
@@ -5313,8 +5319,8 @@ guiTypes = {
     windowType = {
 		name = "alice_country_trade"
 		backGround =""
-		position = { x=-510 y=-400 }
-		size = { x=1022 y=822 }
+		position = { x=-629 y=-400 }
+		size = { x=1259 y=822 }
 		moveable = 0
 		dontRender = ""
 		horizontalBorder = "0"
@@ -5380,14 +5386,14 @@ guiTypes = {
 				
 		iconType = {
 			name ="bg_trade"
-			spriteType = "bg-1022-822"
+			spriteType = "vic_market_bg"
 			position = { x= 0 y = 0 }
 			Orientation = "UPPER_LEFT"
 		}
 		
 		textBoxType = { 
 			name = "headline_trade"
-			position = { x = 770 y = -42 }
+			position = { x = 1007 y = -42 }
 			font = "vic_title"
 			text = "TRADE"	
 			maxWidth = 200
@@ -5411,48 +5417,72 @@ guiTypes = {
         windowType = {
             name = "commodity_table_nation"
             position = { 20 20 }	
-            size = { 650 780 }
+            size = { 887 780 }
+            
+            iconType = {
+                name = "vic_paper_market"
+                spriteType = "vic_market_paper"
+                position = { x=0 y=0 }
+            }
             
             listboxType = {
                 name = "commodity_table_body"
-                position = { 0 40 }	
-                size = { 650 740 }
+                position = { 0 24 }	
+                size = { 887 740 }
             }
         }
         
         windowType = {
             name = "commodity_table_global"
             position = { 20 20 }	
-            size = { 650 780 }
+            size = { 887 780 }
+            
+            iconType = {
+                name = "vic_paper_market"
+                spriteType = "vic_market_paper"
+                position = { x=0 y=0 }
+            }
             
             listboxType = {
                 name = "commodity_table_body"
-                position = { 0 40 }	
-                size = { 650 740 }
+                position = { 0 24 }	
+                size = { 887 740 }
             }
         }
         
         windowType = {
             name = "trade_good_global_stats"
             position = { 20 20 }	
-            size = { 650 780 }
+            size = { 887 780 }
+            
+            iconType = {
+                name = "vic_paper_market"
+                spriteType = "vic_market_paper"
+                position = { x=0 y=0 }
+            }
             
             listboxType = {
                 name = "commodity_table_body"
-                position = { 0 40 }	
-                size = { 650 740 }
+                position = { 0 24 }	
+                size = { 887 740 }
             }
         }
         
         windowType = {
             name = "trade_good_markets_stats"
             position = { 20 20 }	
-            size = { 650 780 }
+            size = { 887 780 }
+            
+            iconType = {
+                name = "vic_paper_market"
+                spriteType = "vic_market_paper"
+                position = { x=0 y=0 }
+            }
             
             listboxType = {
                 name = "commodity_table_body"
-                position = { 0 40 }	
-                size = { 650 740 }
+                position = { 0 24 }	
+                size = { 887 740 }
             }
         }
         
@@ -5461,7 +5491,7 @@ guiTypes = {
 		#############################################
 		windowType = {
 			name = "trade_details"
-			position = { x = 710 y = 20 }
+			position = { x = 933 y = 20 }
 			size = { x = 300 y = 780 }
 			
 			iconType = {
@@ -5639,14 +5669,14 @@ guiTypes = {
     
     instantTextBoxType = {
         name = "thin_cell_name"
-        size = { 100 16 }
+        size = { 165 16 }
         font = "vic_18_black"
         format = left
     }
     
     instantTextBoxType = {
         name = "thin_cell_number"
-        size = { 60 16 }
+        size = { 88 16 }
         font = "vic_18_black"
         format = right
     }

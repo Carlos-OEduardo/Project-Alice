@@ -670,4 +670,16 @@ spriteTypes = {
         texturefile = "assets\\provincetiles.png"
         noOfFrames = 22
 	}
+	spriteType = {
+        name = "vic_prod_paper"
+        texturefile = "assets\\vic_prod_paper.png"
+	}
+	spriteType = {
+        name = "vic_market_paper"
+        texturefile = "assets\\vic_market_paper.png"
+	}
+	spriteType = {
+        name = "vic_market_bg"
+        texturefile = "assets\\vic_market_bg.png"
+	}
 }
