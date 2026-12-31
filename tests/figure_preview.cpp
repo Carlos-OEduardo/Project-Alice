@@ -2,9 +2,12 @@
 // figure_preview <game folder> <scene.txt> <width> <height> <time> <picture.raw>
 //
 // The scene has one figure per line: unit, graphical culture, later uniform (0 or 1), at sea (0 or 1), action (0: idle, 1: move, 2: attack), x, y,
-// size, turn, phase, number of the flag, first color and second color (three numbers for each). Other lines of the scene:
+// size, turn, phase, number of the flag, first color and second color (three numbers for each). Places and sizes are the ones of map::figure. Other
+// lines of the scene:
 //   background <red> <green> <blue>
 //   flag <file with four bytes for each pixel> <width> <height>
+//   angle <of the camera, in radians>
+//   ring <x> <y> <radius>
 // The picture has four bytes for each pixel and begins with the bottom row.
 
 #define WIN32_LEAN_AND_MEAN
@@ -128,6 +131,8 @@ int main(int count, char** arguments) {
 	std::printf("%s, %s\n", reinterpret_cast<char const*>(glGetString(GL_RENDERER)), reinterpret_cast<char const*>(glGetString(GL_VERSION)));
 	show_log(GL_VERTEX_SHADER, "vertex shader", map::vertex_source);
 	show_log(GL_FRAGMENT_SHADER, "fragment shader", map::fragment_source);
+	show_log(GL_VERTEX_SHADER, "vertex shader of the rings", map::ring_vertex_source);
+	show_log(GL_FRAGMENT_SHADER, "fragment shader of the rings", map::ring_fragment_source);
 
 	auto const width = std::atoi(arguments[3]);
 	auto const height = std::atoi(arguments[4]);
@@ -135,6 +140,9 @@ int main(int count, char** arguments) {
 
 	folder_files files(arguments[1]);
 	map::figure_painter painter;
+	map::figure_camera camera;
+	camera.aspect = float(width) / float(height);
+	std::vector<map::ground_ring> rings;
 	std::vector<map::figure> figures;
 	std::vector<uint32_t> flags;
 	float background[3] = { 0.45f, 0.5f, 0.4f };
@@ -148,6 +156,12 @@ int main(int count, char** arguments) {
 			continue;
 		if(unit == "background") {
 			words >> background[0] >> background[1] >> background[2];
+		} else if(unit == "angle") {
+			words >> camera.angle;
+		} else if(unit == "ring") {
+			map::ground_ring r;
+			words >> r.x >> r.y >> r.radius;
+			rings.push_back(r);
 		} else if(unit == "flag") {
 			std::string path;
 			int flag_width = 0;
@@ -203,7 +217,7 @@ int main(int count, char** arguments) {
 	auto const draw = [&](float moment) {
 		glClearColor(background[0], background[1], background[2], 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT);
-		return painter.draw(files, figures, float(width), float(height), moment, 1.0f);
+		return painter.draw(files, camera, rings, figures, moment, 1.0f);
 	};
 
 	int loading_frames = 1;
