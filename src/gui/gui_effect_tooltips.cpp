@@ -7028,7 +7028,7 @@ struct effect_reader {
 		auto const traits_of = [&](std::vector<int32_t> const& pops, auto const& trait) {
 			std::vector<int32_t> result;
 			for(auto s : pops)
-				result.push_back(int32_t(trait(trigger::to_pop(s)).index()));
+				result.push_back(int32_t(trait(trigger::to_pop(s)).id.index()));
 			keep_different(result);
 			return result;
 		};
@@ -7038,7 +7038,7 @@ struct effect_reader {
 				return std::string();
 			std::vector<std::string> names;
 			for(auto t : theirs) {
-				auto const member = std::find_if(slots.begin(), slots.end(), [&](int32_t s) { return int32_t(trait(trigger::to_pop(s)).index()) == t; });
+				auto const member = std::find_if(slots.begin(), slots.end(), [&](int32_t s) { return int32_t(trait(trigger::to_pop(s)).id.index()) == t; });
 				names.push_back(name(*member));
 			}
 			return join_names(names, 0, std::string());
