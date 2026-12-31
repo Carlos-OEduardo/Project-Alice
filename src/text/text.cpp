@@ -1462,7 +1462,8 @@ void add_to_layout_box(sys::state& state, layout_base& dest, layout_box& box, st
 				--m;
 				if(m >= next_glyph_position) m = next_glyph_position - 1;
 
-				auto cluster_end = all_glyphs.glyph_info[m].cluster;
+				// Only the ellipsis is left when not even the first glyph fits in what remains of the line
+				auto cluster_end = m >= glyph_start_position ? all_glyphs.glyph_info[m].cluster : uint32_t(cluster_start_position);
 				std::vector<uint16_t> tempv{ (uint16_t*)(const_cast<char16_t*>(text.data())) + cluster_start_position, (uint16_t*)(const_cast<char16_t*>(text.data())) + cluster_end };
 
 				if(ellipsis_valid) {
@@ -1595,7 +1596,8 @@ void add_to_layout_box(sys::state& state, layout_base& dest, layout_box& box, st
 				--m;
 				if(m >= next_glyph_position) m = next_glyph_position - 1;
 
-				auto cluster_end = all_glyphs.glyph_info[m].cluster;
+				// Only the ellipsis is left when not even the first glyph fits in what remains of the line
+				auto cluster_end = m >= glyph_start_position ? all_glyphs.glyph_info[m].cluster : uint32_t(cluster_start_position);
 				std::vector<uint16_t> tempv{ (uint16_t*)(const_cast<char16_t*>(text.data())) + cluster_start_position, (uint16_t*)(const_cast<char16_t*>(text.data())) + cluster_end };
 
 				if(ellipsis_valid) {
