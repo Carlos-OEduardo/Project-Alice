@@ -8,6 +8,7 @@
 
 #include "map_modes.hpp"
 #include "opengl_wrapper.hpp"
+#include "unit_models.hpp"
 #include <glm/vec2.hpp>
 #include <glm/mat4x4.hpp>
 
@@ -124,6 +125,7 @@ public:
 	void load_map(sys::state& state);
 
 	bool texturesheet_is_dds = false;
+	unit_models unit_figures; // the 3D units, an option of the graphics menu
 
 	void render(sys::state& state, glm::vec2 screen_size, glm::vec2 offset, float zoom, map_view map_view_mode, map_mode::mode active_map_mode,
 			glm::mat3 globe_rotation, float time_counter);
