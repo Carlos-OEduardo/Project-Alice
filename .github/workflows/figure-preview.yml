@@ -41,7 +41,7 @@ jobs:
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          cl /nologo /std:c++20 /O2 /EHsc /W4 /permissive- /MT /DGLEW_STATIC /Iglew\include\GL /Isrc\map tests\figure_preview.cpp glew\src\glew.c /Fefigure_preview.exe /link opengl32.lib gdi32.lib user32.lib > build.log 2>&1 || (type build.log & exit /b 1)
+          cl /nologo /std:c++20 /O2 /EHsc /W4 /permissive- /MT /DGLEW_STATIC /Iglew\include /Iglew\include\GL /Isrc\map tests\figure_preview.cpp glew\src\glew.c /Fefigure_preview.exe /link opengl32.lib gdi32.lib user32.lib > build.log 2>&1 || (type build.log & exit /b 1)
           type build.log
 
       - name: Messages of the compiler
@@ -52,7 +52,7 @@ jobs:
           lines = []
           if os.path.exists('build.log'):
               for line in open('build.log', encoding='utf-8', errors='replace').read().splitlines():
-                  if re.search(r'(error|warning) [A-Z]+\d+', line) and 'glew.c' not in line and line not in lines:
+                  if re.search(r'error [A-Z]+\d+', line) or re.search(r'warning [A-Z]+\d+', line) and re.search(r'unit_|figure_preview', line):
                       lines.append(line.replace('D:\\a\\Project-Alice\\Project-Alice\\', '')[:900])
           text = '\n'.join(lines)[:3900]
           if text:
