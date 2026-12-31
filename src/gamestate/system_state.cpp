@@ -4228,6 +4228,69 @@ void state::on_scenario_load() {
 	fif::perform_jit(*jit_environment);
 
 	//
+	// set global values
+	// This comes before the functions below are handed to the game: it may already be running, and would call them
+	// from another thread while they still have no container to read from.
+	//
+	{
+		LLVMOrcExecutorAddress bare_address = 0;
+		auto error = LLVMOrcLLJITLookup(jit_environment->llvm_jit, &bare_address, "set_container");
+
+		if(error) {
+			auto msg = LLVMGetErrorMessage(error);
+#ifdef _WIN32
+			OutputDebugStringA(msg);
+			OutputDebugStringA("\n");
+#endif
+			LLVMDisposeErrorMessage(msg);
+		} else {
+			assert(bare_address != 0);
+			using ftype = void(*)(void*);
+			ftype fn = (ftype)bare_address;
+			fn(&world);
+		}
+	}
+	{
+		LLVMOrcExecutorAddress bare_address = 0;
+		auto error = LLVMOrcLLJITLookup(jit_environment->llvm_jit, &bare_address, "set_vector_storage");
+
+		if(error) {
+			auto msg = LLVMGetErrorMessage(error);
+#ifdef _WIN32
+			OutputDebugStringA(msg);
+			OutputDebugStringA("\n");
+#endif
+			LLVMDisposeErrorMessage(msg);
+		} else {
+			assert(bare_address != 0);
+			using ftype = void(*)(void*);
+			ftype fn = (ftype)bare_address;
+			fn(dcon::shared_backing_storage.allocation);
+		}
+	}
+	{
+		LLVMOrcExecutorAddress bare_address = 0;
+		auto error = LLVMOrcLLJITLookup(jit_environment->llvm_jit, &bare_address, "set_state");
+
+		if(error) {
+			auto msg = LLVMGetErrorMessage(error);
+#ifdef _WIN32
+			OutputDebugStringA(msg);
+			OutputDebugStringA("\n");
+#endif
+			LLVMDisposeErrorMessage(msg);
+		} else {
+			assert(bare_address != 0);
+			using ftype = void(*)(void*);
+			ftype fn = (ftype)bare_address;
+			fn(this);
+		}
+	}
+	//
+	// END set global values
+	//
+
+	//
 	// load exported fns
 	//
 	for(auto p : world.in_pop_type) {
@@ -4363,66 +4426,6 @@ void state::on_scenario_load() {
 		}
 	}
 
-	//
-	// set global values
-	//
-	{
-		LLVMOrcExecutorAddress bare_address = 0;
-		auto error = LLVMOrcLLJITLookup(jit_environment->llvm_jit, &bare_address, "set_container");
-
-		if(error) {
-			auto msg = LLVMGetErrorMessage(error);
-#ifdef _WIN32
-			OutputDebugStringA(msg);
-			OutputDebugStringA("\n");
-#endif
-			LLVMDisposeErrorMessage(msg);
-		} else {
-			assert(bare_address != 0);
-			using ftype = void(*)(void*);
-			ftype fn = (ftype)bare_address;
-			fn(&world);
-		}
-	}
-	{
-		LLVMOrcExecutorAddress bare_address = 0;
-		auto error = LLVMOrcLLJITLookup(jit_environment->llvm_jit, &bare_address, "set_vector_storage");
-
-		if(error) {
-			auto msg = LLVMGetErrorMessage(error);
-#ifdef _WIN32
-			OutputDebugStringA(msg);
-			OutputDebugStringA("\n");
-#endif
-			LLVMDisposeErrorMessage(msg);
-		} else {
-			assert(bare_address != 0);
-			using ftype = void(*)(void*);
-			ftype fn = (ftype)bare_address;
-			fn(dcon::shared_backing_storage.allocation);
-		}
-	}
-	{
-		LLVMOrcExecutorAddress bare_address = 0;
-		auto error = LLVMOrcLLJITLookup(jit_environment->llvm_jit, &bare_address, "set_state");
-
-		if(error) {
-			auto msg = LLVMGetErrorMessage(error);
-#ifdef _WIN32
-			OutputDebugStringA(msg);
-			OutputDebugStringA("\n");
-#endif
-			LLVMDisposeErrorMessage(msg);
-		} else {
-			assert(bare_address != 0);
-			using ftype = void(*)(void*);
-			ftype fn = (ftype)bare_address;
-			fn(this);
-		}
-	}
-	//
-	// END set global values
-	//
 	} };
 
 	dispatch.detach();
