@@ -1,0 +1,65 @@
+name: Figure preview
+
+# A small program that draws the 3D units without the game.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [vanilla-windows]
+    paths:
+      - 'src/map/unit_*'
+      - 'tests/figure_preview.cpp'
+      - '.github/workflows/figure-preview.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Figure preview
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: OpenGL functions
+        shell: cmd
+        run: git clone -q --depth 1 https://github.com/Perlmint/glew-cmake.git glew
+
+      - name: Texture loader of the game
+        shell: python
+        run: |
+          text = open('src/graphics/texture.cpp', encoding='utf-8').read()
+          start = text.index('// DDS loader taken from SOIL2')
+          function = text.index('GLuint SOIL_direct_load_DDS_from_memory(')
+          end = text.index('\n\t}\n', function) + 3
+          open('tests/texture_loader.inc', 'w', encoding='utf-8').write(text[start:end])
+
+      - name: Build
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cl /nologo /std:c++20 /O2 /EHsc /W4 /permissive- /MT /DGLEW_STATIC /Iglew\include\GL /Isrc\map tests\figure_preview.cpp glew\src\glew.c /Fefigure_preview.exe /link opengl32.lib gdi32.lib user32.lib > build.log 2>&1 || (type build.log & exit /b 1)
+          type build.log
+
+      - name: Messages of the compiler
+        if: always()
+        shell: python
+        run: |
+          import os, re
+          lines = []
+          if os.path.exists('build.log'):
+              for line in open('build.log', encoding='utf-8', errors='replace').read().splitlines():
+                  if re.search(r'(error|warning) [A-Z]+\d+', line) and 'glew.c' not in line and line not in lines:
+                      lines.append(line.replace('D:\\a\\Project-Alice\\Project-Alice\\', '')[:900])
+          text = '\n'.join(lines)[:3900]
+          if text:
+              print('::notice title=Messages::' + text.replace('%', '%25').replace('\n', '%0A'))
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: figure-preview
+          path: figure_preview.exe
+          if-no-files-found: error

@@ -58,7 +58,7 @@ jobs:
 
           runs = []
           for entry in json.load(open('build/compile_commands.json')):
-              if '/Alice.dir/' not in entry['command'] or not entry['file'].endswith(('/src/main.cpp', '/src/gui/alice_ui.cpp')):
+              if '/Alice.dir/' not in entry['command'] or not entry['file'].endswith(('/src/main.cpp', '/src/gui/alice_ui.cpp', '/src/map/map.cpp')):
                   continue
               arguments = shlex.split(entry['command'])
               position = arguments.index('-o')
@@ -73,14 +73,14 @@ jobs:
                   line = re.sub(r'^.*?/Project-Alice/Project-Alice/', '', line)
                   if ' error: ' in line and line not in errors:
                       errors.append(line)
-                  elif ' warning: ' in line and re.search(r'gui_(budget|population)_window', line) and line not in warnings:
+                  elif ' warning: ' in line and re.search(r'gui_(budget|population)_window|map/unit_', line) and line not in warnings:
                       warnings.append(line)
               if run.returncode and not errors:
                   errors.append(text[-3000:])
           print('\n'.join(errors + warnings))
           annotate('error', 'Errors', errors)
           annotate('notice', 'Warnings in the new windows', warnings)
-          sys.exit(1 if errors or len(runs) < 2 else 0)
+          sys.exit(1 if errors or len(runs) < 3 else 0)
 
   build:
     name: Windows ${{ matrix.arch }}
