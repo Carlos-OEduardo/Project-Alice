@@ -5144,6 +5144,14 @@ inline LLVMErrorRef module_transform(void* Ctx, LLVMModuleRef Mod) {
 		LLVMDisposeErrorMessage(msg);
 		std::abort();
 	}
+
+	// The translated code never throws, so its functions do not need Windows unwind tables. Those tables only work if the
+	// sections of the translated code land in memory in a fixed order. Nothing guarantees that, and when it does not happen
+	// LLVM ends the game with "IMAGE_REL_AMD64_ADDR32NB relocation requires an ordered section layout".
+	auto const nounwind = LLVMCreateEnumAttribute(LLVMGetModuleContext(Mod), LLVMGetEnumAttributeKindForName("nounwind", 8), 0);
+	for(auto fn = LLVMGetFirstFunction(Mod); fn; fn = LLVMGetNextFunction(fn))
+		LLVMAddAttributeAtIndex(fn, LLVMAttributeIndex(LLVMAttributeFunctionIndex), nounwind);
+
 	return E;
 }
 
