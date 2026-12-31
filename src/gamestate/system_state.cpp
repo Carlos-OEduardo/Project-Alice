@@ -1071,6 +1071,8 @@ void state::render() { // called to render the frame may (and should) delay retu
 	}
 	if(game_state_was_updated) {
 		map_state.map_data.update_fog_of_war(*this);
+		if(user_settings.render_models)
+			map_state.map_data.unit_figures.update(*this);
 	}
 
 	std::chrono::time_point<std::chrono::steady_clock> now = std::chrono::steady_clock::now();
