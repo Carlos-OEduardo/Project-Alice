@@ -92,10 +92,19 @@ public:
 	}
 };
 
-class decision_ai_will_do : public button_element_base {
+class decision_ai_will_do : public button_element_base { // of use only to those who write decisions
 public:
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
+		return state.cheat_data.show_province_id_tooltip ? tooltip_behavior::variable_tooltip : tooltip_behavior::no_tooltip;
+	}
+
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		if(state.cheat_data.show_province_id_tooltip)
+			button_element_base::render(state, x, y);
+	}
+
+	message_result test_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
+		return state.cheat_data.show_province_id_tooltip ? button_element_base::test_mouse(state, x, y, type) : message_result::unseen;
 	}
 
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
@@ -107,10 +116,19 @@ public:
 	}
 };
 
-class decision_potential : public button_element_base {
+class decision_potential : public button_element_base { // of use only to those who write decisions
 public:
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
+		return state.cheat_data.show_province_id_tooltip ? tooltip_behavior::variable_tooltip : tooltip_behavior::no_tooltip;
+	}
+
+	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
+		if(state.cheat_data.show_province_id_tooltip)
+			button_element_base::render(state, x, y);
+	}
+
+	message_result test_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
+		return state.cheat_data.show_province_id_tooltip ? button_element_base::test_mouse(state, x, y, type) : message_result::unseen;
 	}
 
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
