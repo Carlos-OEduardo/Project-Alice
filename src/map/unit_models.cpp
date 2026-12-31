@@ -91,6 +91,7 @@ struct unit_models::implementation {
 	figure_painter painter;
 	std::vector<shown_unit> units;
 	std::vector<figure> figures;
+	std::vector<ground_ring> rings;
 	std::vector<float> strengths; // of each type of unit in an army
 
 	bool country_lists_read = false;
@@ -257,6 +258,10 @@ struct unit_models::implementation {
 	}
 };
 
+bool are_unit_models_shown(sys::state& state) {
+	return state.user_settings.render_models && state.map_state.get_zoom() > zoom_very_close;
+}
+
 unit_models::unit_models() : impl(std::make_unique<implementation>()) { }
 unit_models::~unit_models() = default;
 
@@ -281,26 +286,66 @@ void unit_models::update(sys::state& state) {
 void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, float time) {
 	// the counters are not there either in these cases
 	auto const mode = state.map_state.active_map_mode;
-	if(impl->units.empty() || !state.current_scene.game_in_progress || state.ui_state.ctrl_held_down || mode == map_mode::mode::rgo_output
-			|| mode == map_mode::mode::infrastructure || mode == map_mode::mode::naval)
+	if(!state.current_scene.game_in_progress || state.ui_state.ctrl_held_down || mode == map_mode::mode::rgo_output || mode == map_mode::mode::infrastructure
+			|| mode == map_mode::mode::naval)
 		return;
 
-	game_files files(state);
+	bool const with_figures = are_unit_models_shown(state);
+	if((!with_figures || impl->units.empty()) && state.selected_armies.empty() && state.selected_navies.empty())
+		return;
+
+	figure_camera camera;
+	camera.aspect = screen_size.x / screen_size.y;
+	camera.distance = camera_distance;
+	camera.angle = state.map_state.view_angle();
+
+	auto const tilt = state.map_state.view_tilt();
+	// false for what is not on the screen or close to it
+	auto const find_place = [&](glm::vec2 on_map, glm::vec2& result) {
+		glm::vec2 const area{ 2.0f * camera.aspect, 2.0f };
+		if(!state.map_state.map_to_level_screen(state, state.map_state.normalize_map_coord(on_map), area, result))
+			return false;
+		result = glm::vec2{ result.x - camera.aspect, 1.0f - result.y };
+		auto const depth = 1.0f + tilt.y * result.y;
+		return depth > 0.2f && std::abs(result.x) < (camera.aspect + 0.4f) * depth && std::abs(tilt.x * result.y) < 1.4f * depth;
+	};
+
 	auto const first_sea = state.province_definitions.first_sea_province.index();
 	auto const map_width = float(state.map_state.map_data.size_x);
-	auto const interface_scale = state.user_settings.ui_scale;
-	// a soldier is close to nine units tall
-	float const size = std::clamp(4.5f * zoom, 40.0f, 120.0f) * screen_size.y / 1080.0f / 8.8f;
-	// they stand on the counter, which is larger from this zoom on
-	float const counter_height = (zoom >= 15.0f ? 30.0f : 10.0f) * interface_scale;
+	auto const interface_pixel = 2.0f * state.user_settings.ui_scale / screen_size.y;
+	// They grow with the map, as in the original game, where a soldier is close to nine pixels of the map tall
+	float const size = std::clamp(0.5f * zoom, 7.5f, 26.0f) / 540.0f;
 
+	auto& rings = impl->rings;
+	rings.clear();
+	auto const add_ring = [&](glm::vec2 on_map, bool at_sea) {
+		glm::vec2 place{ 0.0f, 0.0f };
+		if(!find_place(on_map, place) || std::any_of(rings.begin(), rings.end(), [&](ground_ring const& r) { return r.x == place.x && r.y == place.y; }))
+			return;
+		// around the feet, or around the counter when nobody stands there
+		float const radius = (at_sea ? 8.0f : 5.5f) * size;
+		rings.push_back(ground_ring{ place.x, place.y, with_figures ? radius : std::max(radius, 56.0f * interface_pixel) });
+	};
+	for(auto const army : state.selected_armies) {
+		auto const place = state.world.army_get_location_from_army_location(army);
+		if(place && !state.world.army_get_navy_from_army_transport(army))
+			add_ring(state.world.province_get_mid_point(place), false);
+	}
+	for(auto const navy : state.selected_navies) {
+		if(auto const place = state.world.navy_get_location_from_navy_location(navy); place)
+			add_ring(get_navy_location(state, place), place.index() >= first_sea);
+	}
+
+	game_files files(state);
 	int32_t new_countries = 0;
 	auto& figures = impl->figures;
 	figures.clear();
 	for(auto& unit : impl->units) {
+		if(!with_figures)
+			break;
 		auto const here = state.world.province_get_mid_point(unit.place);
-		glm::vec2 on_screen{ 0.0f, 0.0f };
-		if(!state.map_state.map_to_screen(state, state.map_state.normalize_map_coord(here), screen_size, on_screen, glm::vec2{ 200.0f, 200.0f }))
+		glm::vec2 on_ground{ 0.0f, 0.0f };
+		if(!find_place(here, on_ground))
 			continue;
 		bool const at_sea = unit.place.index() >= first_sea;
 		if(!unit.prepared) {
@@ -314,8 +359,8 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 		auto& f = figures.emplace_back();
 		f.costume = unit.costume;
 		f.flag = unit.flag;
-		f.x = on_screen.x;
-		f.y = on_screen.y - counter_height;
+		f.x = on_ground.x;
+		f.y = on_ground.y;
 		f.size = size;
 		f.phase = float(unit.place.index() % 8) / 8.0f;
 		auto const& look = impl->find_look(state, files, unit.country);
@@ -325,7 +370,7 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 		f.turn = at_sea ? 4.1f : 3.6f;
 		if(unit.side != battle_side::none) {
 			// face to face
-			float const distance = std::max(31.0f * interface_scale, size * impl->painter.room_ahead(unit.costume));
+			float const distance = std::max(31.0f * interface_pixel, size * impl->painter.room_ahead(unit.costume));
 			f.action = figure_action::attack;
 			f.x += unit.side == battle_side::attacker ? -distance : distance;
 			f.turn = unit.side == battle_side::attacker ? -1.9f : 1.9f;
@@ -333,18 +378,18 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 			auto const there = put_in_local(state.world.province_get_mid_point(unit.next), here, map_width);
 			auto const direction = there - here;
 			auto const length = std::sqrt(direction.x * direction.x + direction.y * direction.y);
-			glm::vec2 ahead = on_screen;
+			glm::vec2 ahead = on_ground;
 			if(length > 0.0f)
-				state.map_state.map_to_screen(state, state.map_state.normalize_map_coord(here + direction / length), screen_size, ahead, glm::vec2{ 400.0f, 400.0f });
+				find_place(here + direction / length, ahead);
 			f.action = figure_action::move;
-			if(ahead != on_screen)
-				f.turn = std::atan2(on_screen.x - ahead.x, on_screen.y - ahead.y);
+			if(ahead != on_ground)
+				f.turn = std::atan2(on_ground.x - ahead.x, ahead.y - on_ground.y);
 		}
 	}
 
-	// the ones that are lower on the screen are in front
-	std::stable_sort(figures.begin(), figures.end(), [](figure const& a, figure const& b) { return a.y < b.y; });
-	impl->painter.draw(files, figures, screen_size.x, screen_size.y, time, state.user_settings.gamma);
+	// the ones that are further south are in front
+	std::stable_sort(figures.begin(), figures.end(), [](figure const& a, figure const& b) { return a.y > b.y; });
+	impl->painter.draw(files, camera, rings, figures, time, state.user_settings.gamma);
 }
 
 } // namespace map

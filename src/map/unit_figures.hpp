@@ -21,16 +21,31 @@ public:
 	virtual uint32_t make_texture(std::string const& contents) = 0;
 };
 
+// The figures stand on the ground, that the camera sees from above. All lengths are in halves of the height of the screen, and places are measured
+// to the right and up from the middle of the screen as if the camera looked straight down.
+struct figure_camera {
+	float aspect = 1.0f;	 // the width of the screen divided by its height
+	float distance = 2.4f; // from the middle of the screen
+	float angle = 0.0f;		 // how far it leans back from looking straight down, in radians
+};
+
+// The mark around a unit that has been selected
+struct ground_ring {
+	float x = 0.0f;
+	float y = 0.0f;
+	float radius = 0.1f;
+};
+
 enum class figure_action : uint8_t { idle, move, attack };
 
 struct figure {
 	int32_t costume = -1;
 	figure_action action = figure_action::idle;
-	// where the feet are, in pixels from the upper left corner of the screen
+	// where the feet are
 	float x = 0.0f;
 	float y = 0.0f;
-	float size = 1.0f; // pixels for each unit of length of the model; a soldier is close to nine units tall
-	float turn = 0.0f; // 0 looks up the screen, and pi / 2 to the left
+	float size = 0.01f; // of each unit of length of the model; a soldier is close to nine units tall
+	float turn = 0.0f;	// 0 looks up the screen, and pi / 2 to the left
 	float phase = 0.0f; // from 0 to 1, so that neighbors do not move as one
 	uint32_t flag = 0;	// a texture
 	std::array<float, 3> first_color{ 1.0f, 1.0f, 1.0f };
@@ -54,8 +69,9 @@ public:
 	float room_ahead(int32_t costume) const;
 
 	// The files are read as they become necessary, a few at a time: a figure appears when all that it needs is there. The figures that come first
-	// are behind the ones that come later. False when something is still missing.
-	bool draw(figure_files& files, std::vector<figure> const& figures, float screen_width, float screen_height, float time, float gamma);
+	// are behind the ones that come later, and the rings are under all of them. False when something is still missing.
+	bool draw(figure_files& files, figure_camera const& camera, std::vector<ground_ring> const& rings, std::vector<figure> const& figures, float time,
+			float gamma);
 
 private:
 	struct implementation;

@@ -1806,7 +1806,39 @@ void map_state::on_mouse_move(int32_t x, int32_t y, int32_t screen_size_x, int32
 	}	
 }
 
+float map_state::view_angle() const {
+	// The camera of the original game sees 0.828 times its height from the upper to the lower edge of the screen. It never comes closer than 50 pixels
+	// of the map, and looks at something that is 30 pixels north of it and 12 above the ground.
+	float const height = std::max(float(map_data.size_y) / (0.828f * zoom), 50.0f);
+	return std::atan(30.0f / (height - 12.0f));
+}
+
+glm::vec2 map_state::view_tilt() const {
+	auto const angle = view_angle();
+	return glm::vec2{ std::cos(angle), std::sin(angle) / camera_distance };
+}
+
+// From the screen of a camera that looks straight down to the one of the camera that leans back. The shaders of the map do the same. False for what
+// is behind the camera.
+bool tilt_screen_position(glm::vec2 tilt, glm::vec2 screen_size, glm::vec2& screen_pos) {
+	auto const from_center = glm::vec2{ 2.0f, -2.0f } * screen_pos / screen_size + glm::vec2{ -1.0f, 1.0f };
+	auto const depth = 1.0f + tilt.y * from_center.y;
+	if(depth < 0.1f)
+		return false;
+	screen_pos = (glm::vec2{ from_center.x, -tilt.x * from_center.y } / depth + 1.0f) * 0.5f * screen_size;
+	return true;
+}
+
+// The other way around. The horizon is far above the screen, and what is beyond it counts as being close to it.
+glm::vec2 level_screen_position(glm::vec2 tilt, glm::vec2 screen_size, glm::vec2 screen_pos) {
+	auto const from_center = glm::vec2{ 2.0f, -2.0f } * screen_pos / screen_size + glm::vec2{ -1.0f, 1.0f };
+	auto const y = from_center.y / std::max(tilt.x - tilt.y * from_center.y, 0.05f);
+	return (glm::vec2{ from_center.x * (1.0f + tilt.y * y), -y } + 1.0f) * 0.5f * screen_size;
+}
+
 bool map_state::screen_to_map(glm::vec2 screen_pos, glm::vec2 screen_size, map_view view_mode, glm::vec2& map_pos) {
+	screen_pos = level_screen_position(view_tilt(), screen_size, screen_pos);
+
 	if(view_mode == map_view::globe) {
 		screen_pos -= screen_size * 0.5f;
 		screen_pos /= screen_size;
@@ -1996,6 +2028,12 @@ bool validate_screen_position(glm::vec2 screen_size, glm::vec2& screen_pos, glm:
 }
 
 bool map_state::map_to_screen(sys::state& state, glm::vec2 map_pos, glm::vec2 screen_size, glm::vec2& screen_pos, glm::vec2 tolerance) {
+	if(!map_to_level_screen(state, map_pos, screen_size, screen_pos) || !tilt_screen_position(view_tilt(), screen_size, screen_pos))
+		return false;
+	return validate_screen_position(screen_size, screen_pos, tolerance);
+}
+
+bool map_state::map_to_level_screen(sys::state& state, glm::vec2 map_pos, glm::vec2 screen_size, glm::vec2& screen_pos) {
 	switch(state.user_settings.map_is_globe) {
 	case sys::projection_mode::globe_ortho:
 		{
@@ -2042,7 +2080,7 @@ bool map_state::map_to_screen(sys::state& state, glm::vec2 map_pos, glm::vec2 sc
 			screen_pos.x *= screen_size.y / screen_size.x;
 			screen_pos = ((screen_pos + glm::vec2(1.f)) * 0.5f);
 			screen_pos *= screen_size;
-			return validate_screen_position(screen_size, screen_pos, tolerance);
+			return true;
 		}
 	case sys::projection_mode::globe_perpect:
 		{
@@ -2119,7 +2157,7 @@ bool map_state::map_to_screen(sys::state& state, glm::vec2 map_pos, glm::vec2 sc
 			screen_pos.x *= screen_size.y / screen_size.x;
 			screen_pos = ((screen_pos + glm::vec2(1.f)) * 0.5f);
 			screen_pos *= screen_size;
-			return validate_screen_position(screen_size, screen_pos, tolerance);
+			return true;
 		}
 	case sys::projection_mode::flat:
 		{
@@ -2137,15 +2175,7 @@ bool map_state::map_to_screen(sys::state& state, glm::vec2 map_pos, glm::vec2 sc
 			map_pos *= screen_size;
 			map_pos += screen_size * 0.5f;
 			screen_pos = map_pos;
-			if(screen_pos.x >= float(std::numeric_limits<int16_t>::max() / 2))
-				return false;
-			if(screen_pos.x <= float(std::numeric_limits<int16_t>::min() / 2))
-				return false;
-			if(screen_pos.y >= float(std::numeric_limits<int16_t>::max() / 2))
-				return false;
-			if(screen_pos.y <= float(std::numeric_limits<int16_t>::min() / 2))
-				return false;
-			return validate_screen_position(screen_size, screen_pos, tolerance);
+			return true;
 		}
 	case sys::projection_mode::num_of_modes:
 		return false;

@@ -15,6 +15,10 @@ struct scenario_building_context;
 namespace map {
 
 enum class map_view { globe, globe_perspect, flat };
+
+// How far the camera is from the middle of the screen, in halves of the height of the screen. It sees 45 degrees from the upper to the lower edge.
+constexpr inline float camera_distance = 2.41421356f;
+
 class map_state {
 public:
 	map_state(){};
@@ -33,6 +37,13 @@ public:
 
 	glm::vec2 normalize_map_coord(glm::vec2 pos);
 	bool map_to_screen(sys::state& state, glm::vec2 map_pos, glm::vec2 screen_size, glm::vec2& screen_pos, glm::vec2 tolerance);
+	// Where a place would be if the camera looked straight down. False when it is on the other side of the globe.
+	bool map_to_level_screen(sys::state& state, glm::vec2 map_pos, glm::vec2 screen_size, glm::vec2& screen_pos);
+
+	// The map leans back as the camera gets closer to it, as in the original game. This is how much, in radians.
+	float view_angle() const;
+	// The cosine of that angle, and its sine divided by the distance of the camera
+	glm::vec2 view_tilt() const;
 
 	// Set the position of camera. Position relative from 0-1
 	void set_pos(glm::vec2 pos);
@@ -104,5 +115,7 @@ public:
 };
 
 void update_text_lines(sys::state& state, display_data& map_data);
+// in the port when it is not at sea
+glm::vec2 get_navy_location(sys::state& state, dcon::province_id prov_id);
 
 } // namespace map

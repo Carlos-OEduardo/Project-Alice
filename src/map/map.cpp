@@ -448,6 +448,28 @@ GLuint create_program(simple_fs::file& vshader_file, simple_fs::file& fshader_fi
 	return ogl::create_program(vshader_string, fshader_string);
 }
 
+// For everything that lies on the map. The shader places it as if the camera looked straight down, and then all of it leans back at once: see
+// map_state::view_tilt and tilt_screen_position.
+GLuint create_map_program(simple_fs::file& vshader_file, simple_fs::file& fshader_file) {
+	auto vshader_content = simple_fs::view_contents(vshader_file);
+	auto fshader_content = simple_fs::view_contents(fshader_file);
+	auto fshader_string = std::string_view(fshader_content.data, fshader_content.file_size);
+
+	std::string vshader_string = "#define main level_main\n";
+	vshader_string.append(vshader_content.data, vshader_content.file_size);
+	vshader_string += R"(
+#undef main
+uniform vec2 view_tilt;
+void main() {
+	level_main();
+	vec4 level = gl_Position;
+	float depth = level.w + view_tilt.y * level.y;
+	gl_Position = vec4(level.x, view_tilt.x * level.y, level.z * depth / level.w, depth);
+}
+)";
+	return ogl::create_program(vshader_string, fshader_string);
+}
+
 void display_data::load_shaders(simple_fs::directory& root) {
 	// Map shaders
 	auto map_vshader = try_load_shader(root, NATIVE("assets/shaders/glsl/map_v.glsl"));
@@ -485,20 +507,20 @@ void display_data::load_shaders(simple_fs::directory& root) {
 	auto model3d_vshader = try_load_shader(root, NATIVE("assets/shaders/glsl/model3d_v.glsl"));
 	auto model3d_fshader = try_load_shader(root, NATIVE("assets/shaders/glsl/model3d_f.glsl"));
 
-	shaders[shader_terrain] = create_program(*map_vshader, *map_fshader);
-	shaders[shader_provinces] = create_program(*map_vshader, *map_provinces_shader);
-	shaders[shader_textured_line] = create_program(*tline_vshader, *tline_fshader);
-	shaders[shader_textured_line_with_variable_width] = create_program(*tline_width_vshader, *river_fshader);
-	shaders[shader_trade_flow] = create_program(*tline_width_vshader, *tlineb_fshader);
-	shaders[shader_railroad_line] = create_program(*tline_vshader, *tlinew_fshader);
-	shaders[shader_borders] = create_program(*tlineb_vshader, *tlineb_fshader);
-	shaders[shader_borders_provinces] = create_program(*tlineb_vshader, *tlineb_provinces_fshader);
-	shaders[shader_line_unit_arrow] = create_program(*line_unit_arrow_vshader, *line_unit_arrow_fshader);
-	shaders[shader_text_line] = create_program(*text_line_vshader, *text_line_fshader);
+	shaders[shader_terrain] = create_map_program(*map_vshader, *map_fshader);
+	shaders[shader_provinces] = create_map_program(*map_vshader, *map_provinces_shader);
+	shaders[shader_textured_line] = create_map_program(*tline_vshader, *tline_fshader);
+	shaders[shader_textured_line_with_variable_width] = create_map_program(*tline_width_vshader, *river_fshader);
+	shaders[shader_trade_flow] = create_map_program(*tline_width_vshader, *tlineb_fshader);
+	shaders[shader_railroad_line] = create_map_program(*tline_vshader, *tlinew_fshader);
+	shaders[shader_borders] = create_map_program(*tlineb_vshader, *tlineb_fshader);
+	shaders[shader_borders_provinces] = create_map_program(*tlineb_vshader, *tlineb_provinces_fshader);
+	shaders[shader_line_unit_arrow] = create_map_program(*line_unit_arrow_vshader, *line_unit_arrow_fshader);
+	shaders[shader_text_line] = create_map_program(*text_line_vshader, *text_line_fshader);
 	shaders[shader_drag_box] = create_program(*screen_vshader, *white_color_fshader);
-	shaders[shader_map_standing_object] = create_program(*model3d_vshader, *model3d_fshader);
-	shaders[shader_map_sprite] = create_program(*sprite_vshader, *sprite_fshader);
-	shaders[shader_textured_triangle] = create_program(*triangles_vshader, *triangles_fshader);
+	shaders[shader_map_standing_object] = create_map_program(*model3d_vshader, *model3d_fshader);
+	shaders[shader_map_sprite] = create_map_program(*sprite_vshader, *sprite_fshader);
+	shaders[shader_textured_triangle] = create_map_program(*triangles_vshader, *triangles_fshader);
 
 	for(uint32_t i = 0; i < shader_count; i++) {
 		if(shaders[i] == 0)
@@ -549,6 +571,7 @@ void display_data::load_shaders(simple_fs::directory& root) {
 		shader_uniforms[i][uniform_sprite_texture_size] = glGetUniformLocation(shaders[i], "texture_size");
 		shader_uniforms[i][uniform_is_national_border] = glGetUniformLocation(shaders[i], "is_national_border");
 		shader_uniforms[i][uniform_graphics_mode] = glGetUniformLocation(shaders[i], "graphics_mode");
+		shader_uniforms[i][uniform_view_tilt] = glGetUniformLocation(shaders[i], "view_tilt");
 	}
 }
 
@@ -561,6 +584,8 @@ void display_data::render(sys::state& state, glm::vec2 screen_size, glm::vec2 of
 		return;
 	}
 
+	auto const view_tilt = state.map_state.view_tilt();
+
 	// Load general shader stuff, used by both land and borders
 	auto load_shader = [&](GLuint program) {
 		glUseProgram(shaders[program]);
@@ -568,6 +593,7 @@ void display_data::render(sys::state& state, glm::vec2 screen_size, glm::vec2 of
 		glUniform1f(shader_uniforms[program][uniform_aspect_ratio], screen_size.x / screen_size.y);
 		glUniform2f(shader_uniforms[program][uniform_screen_size], screen_size.x, screen_size.y);
 		glUniform1f(shader_uniforms[program][uniform_zoom], zoom);
+		glUniform2f(shader_uniforms[program][uniform_view_tilt], view_tilt.x, view_tilt.y);
 		glUniform2f(shader_uniforms[program][uniform_map_size], GLfloat(size_x), GLfloat(size_y));
 		glUniformMatrix3fv(shader_uniforms[program][uniform_rotation], 1, GL_FALSE, glm::value_ptr(glm::mat3(globe_rotation)));
 		glUniform1f(shader_uniforms[program][uniform_gamma], state.user_settings.gamma);
@@ -1262,7 +1288,7 @@ void display_data::render(sys::state& state, glm::vec2 screen_size, glm::vec2 of
 		}
 	}*/
 
-	if(zoom > map::zoom_very_close && state.user_settings.render_models)
+	if(zoom > map::zoom_close)
 		unit_figures.render(state, screen_size, zoom, time_counter);
 
 	glBindVertexArray(0);

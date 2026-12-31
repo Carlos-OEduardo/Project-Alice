@@ -9,7 +9,10 @@ struct state;
 
 namespace map {
 
-// The soldiers and ships of the original game, standing on top of the counters of the armies and fleets
+// Whether the soldiers and ships of the original game are shown, which depends on an option and on how close the camera is
+bool are_unit_models_shown(sys::state& state);
+
+// The soldiers and ships of the original game, and the marks on the ground around the armies and fleets that are selected
 class unit_models {
 public:
 	unit_models();
@@ -17,7 +20,7 @@ public:
 	unit_models(unit_models const&) = delete;
 	unit_models& operator=(unit_models const&) = delete;
 
-	// To be called when the state of the game has changed. Everything that is needed to draw is remembered.
+	// To be called when the state of the game has changed, for the soldiers and ships. Everything that is needed to draw them is remembered.
 	void update(sys::state& state);
 	void render(sys::state& state, glm::vec2 screen_size, float zoom, float time);
 

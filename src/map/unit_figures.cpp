@@ -20,7 +20,8 @@ namespace {
 
 constexpr size_t max_bones = 64;
 constexpr float reach = 64.0f; // no part of a figure is farther than this from its feet
-constexpr float tilt = 0.5f;	 // how much the figures are seen from above
+constexpr float quarter_turn = 1.57079633f;
+constexpr float ring_speed = 0.1f; // radians in a second
 constexpr auto reading_time = std::chrono::milliseconds(4);
 
 constexpr char const* vertex_source = R"(#version 140
@@ -31,11 +32,13 @@ in vec2 vertex_bones;
 in vec2 vertex_weights;
 
 uniform vec4 bones[192]; // three rows for each of them
-uniform vec4 place;      // of the feet, and the size of one unit of length
+uniform vec3 feet;       // seen from the camera: right, up and towards it
+uniform float size;      // of one unit of length
+uniform vec2 lens;       // how much the camera enlarges to the right and up
 uniform vec2 slice;      // the part of the depth buffer that belongs to the figure
 uniform vec2 uv_shift;
 
-out vec3 position; // seen from the front: right, up and towards the viewer
+out vec3 position; // from the feet: right, up and towards the camera
 out vec3 normal;
 out vec2 uv;
 
@@ -49,7 +52,9 @@ void main() {
 	position = vec3(dot(row_x, p), dot(row_y, p), dot(row_z, p));
 	normal = vec3(dot(row_x.xyz, vertex_normal), dot(row_y.xyz, vertex_normal), dot(row_z.xyz, vertex_normal));
 	uv = vertex_uv + uv_shift;
-	gl_Position = vec4(place.xy + position.xy * place.zw, slice.x - position.z * slice.y, 1.0);
+
+	vec3 seen = feet + position * size;
+	gl_Position = vec4(seen.xy * lens, (slice.x - position.z * slice.y) * -seen.z, -seen.z);
 }
 )";
 
@@ -78,7 +83,7 @@ void main() {
 			discard;
 
 		vec3 n = normalize(normal);
-		vec3 light = vec3(-0.45, 0.75, 0.48);
+		vec3 light = vec3(-0.5, 0.45, 0.74);
 		if(kind == 1) {
 			color.rgb *= 0.7 + 0.3 * abs(dot(n, light));
 		} else {
@@ -93,6 +98,40 @@ void main() {
 		color.a = 1.0;
 	}
 	result = vec4(pow(clamp(color.rgb, 0.0, 1.0), vec3(1.0 / gamma)), color.a);
+}
+)";
+
+constexpr char const* ring_vertex_source = R"(#version 140
+in vec2 corner;
+
+uniform vec3 ring;   // its place on the ground, and its radius
+uniform vec2 turned; // the cosine and the sine of an angle
+uniform vec4 camera; // the cosine and the sine of its angle, its distance and the shape of the screen
+
+out vec2 uv;
+
+void main() {
+	vec2 ground = ring.xy + corner * ring.z;
+	vec3 seen = vec3(ground.x, ground.y * camera.x, -camera.z - ground.y * camera.y);
+	uv = vec2(0.5 + 0.5 * (corner.x * turned.x - corner.y * turned.y), 0.5 - 0.5 * (corner.x * turned.y + corner.y * turned.x));
+	gl_Position = vec4(seen.x * camera.z / camera.w, seen.y * camera.z, 0.0, -seen.z);
+}
+)";
+
+constexpr char const* ring_fragment_source = R"(#version 140
+in vec2 uv;
+
+uniform sampler2D picture; // on black
+uniform float gamma;
+
+out vec4 result;
+
+void main() {
+	vec3 color = texture(picture, uv, -0.7).rgb;
+	float light = max(max(color.r, color.g), color.b);
+	if(light < 0.02)
+		discard;
+	result = vec4(pow(color / light, vec3(1.0 / gamma)), min(light * 1.3, 1.0));
 }
 )";
 
@@ -139,6 +178,7 @@ struct costume {
 	int32_t body = -1;
 	float room_ahead = 0.0f;
 	bool at_sea = false;
+	bool has_shadow = false;
 	bool complete = false; // everything has been read
 };
 
@@ -157,6 +197,25 @@ std::string lower_case(std::string_view text) {
 	return result;
 }
 
+// Turns what is up towards the viewer
+unit_files::matrix lean_forward(float angle) {
+	unit_files::matrix result;
+	result.m[1][1] = std::cos(angle);
+	result.m[1][2] = -std::sin(angle);
+	result.m[2][1] = std::sin(angle);
+	result.m[2][2] = std::cos(angle);
+	return result;
+}
+// Turns what is towards the viewer to the right
+unit_files::matrix turn_right(float angle) {
+	unit_files::matrix result;
+	result.m[0][0] = std::cos(angle);
+	result.m[0][2] = std::sin(angle);
+	result.m[2][0] = -std::sin(angle);
+	result.m[2][2] = std::cos(angle);
+	return result;
+}
+
 GLuint compile(GLenum type, char const* source) {
 	auto const shader = glCreateShader(type);
 	if(!shader)
@@ -169,6 +228,31 @@ GLuint compile(GLenum type, char const* source) {
 		return shader;
 	glDeleteShader(shader);
 	return 0;
+}
+
+// 0 when it is not possible
+GLuint make_program(char const* vertex_text, char const* fragment_text, std::vector<char const*> const& attributes) {
+	auto const vertex_shader = compile(GL_VERTEX_SHADER, vertex_text);
+	auto const fragment_shader = compile(GL_FRAGMENT_SHADER, fragment_text);
+	auto program = glCreateProgram();
+	GLint result = GL_FALSE;
+	if(vertex_shader && fragment_shader && program) {
+		glAttachShader(program, vertex_shader);
+		glAttachShader(program, fragment_shader);
+		for(size_t i = 0; i < attributes.size(); ++i)
+			glBindAttribLocation(program, GLuint(i), attributes[i]);
+		glLinkProgram(program);
+		glGetProgramiv(program, GL_LINK_STATUS, &result);
+	}
+	if(vertex_shader)
+		glDeleteShader(vertex_shader);
+	if(fragment_shader)
+		glDeleteShader(fragment_shader);
+	if(result == GL_FALSE && program) {
+		glDeleteProgram(program);
+		program = 0;
+	}
+	return program;
 }
 
 } // namespace
@@ -196,7 +280,9 @@ struct figure_painter::implementation {
 	progress program_state = progress::waiting;
 	GLuint program = 0;
 	GLint bones_uniform = -1;
-	GLint place_uniform = -1;
+	GLint feet_uniform = -1;
+	GLint size_uniform = -1;
+	GLint lens_uniform = -1;
 	GLint slice_uniform = -1;
 	GLint uv_shift_uniform = -1;
 	GLint first_color_uniform = -1;
@@ -204,6 +290,16 @@ struct figure_painter::implementation {
 	GLint lowest_uniform = -1;
 	GLint kind_uniform = -1;
 	GLint gamma_uniform = -1;
+
+	progress ring_state = progress::waiting;
+	GLuint ring_program = 0;
+	GLuint ring_texture = 0;
+	GLuint ring_vertex_array = 0;
+	GLuint ring_buffer = 0;
+	GLint ring_place_uniform = -1;
+	GLint ring_turned_uniform = -1;
+	GLint ring_camera_uniform = -1;
+	GLint ring_gamma_uniform = -1;
 
 	// for the figure that is being drawn
 	std::vector<unit_files::matrix> bases;
@@ -278,6 +374,8 @@ struct figure_painter::implementation {
 		p.holder = holder;
 		p.node = node;
 		p.scale = a.scale;
+		if(lower_case(name).find("shadow") != std::string::npos)
+			c.has_shadow = true;
 
 		auto const index = int32_t(c.pieces.size());
 		c.pieces.push_back(std::move(p));
@@ -332,6 +430,11 @@ struct figure_painter::implementation {
 			add_piece(result, helmet, result.body, "HelmetNode");
 		}
 		add_piece(result, found != units.end() && found->floating_flag ? "FlagFloating" : "Flag", -1, std::string{});
+		if(!at_sea && !result.has_shadow) {
+			// the original game gives one only to those who walk
+			if(auto const shadow = add_piece(result, "InfantryShadowblob", -1, std::string{}); shadow >= 0)
+				result.pieces[shadow].scale *= 2.0f;
+		}
 		return result;
 	}
 
@@ -467,32 +570,15 @@ struct figure_painter::implementation {
 			return program_state == progress::ready;
 		program_state = progress::missing;
 
-		auto const vertex_shader = compile(GL_VERTEX_SHADER, vertex_source);
-		auto const fragment_shader = compile(GL_FRAGMENT_SHADER, fragment_source);
-		program = glCreateProgram();
-		if(vertex_shader && fragment_shader && program) {
-			glAttachShader(program, vertex_shader);
-			glAttachShader(program, fragment_shader);
-			glBindAttribLocation(program, 0, "vertex_position");
-			glBindAttribLocation(program, 1, "vertex_normal");
-			glBindAttribLocation(program, 2, "vertex_uv");
-			glBindAttribLocation(program, 3, "vertex_bones");
-			glBindAttribLocation(program, 4, "vertex_weights");
-			glLinkProgram(program);
-			GLint result = GL_FALSE;
-			glGetProgramiv(program, GL_LINK_STATUS, &result);
-			if(result != GL_FALSE)
-				program_state = progress::ready;
-		}
-		if(vertex_shader)
-			glDeleteShader(vertex_shader);
-		if(fragment_shader)
-			glDeleteShader(fragment_shader);
-		if(program_state != progress::ready)
+		program = make_program(vertex_source, fragment_source, { "vertex_position", "vertex_normal", "vertex_uv", "vertex_bones", "vertex_weights" });
+		if(!program)
 			return false;
+		program_state = progress::ready;
 
 		bones_uniform = glGetUniformLocation(program, "bones");
-		place_uniform = glGetUniformLocation(program, "place");
+		feet_uniform = glGetUniformLocation(program, "feet");
+		size_uniform = glGetUniformLocation(program, "size");
+		lens_uniform = glGetUniformLocation(program, "lens");
 		slice_uniform = glGetUniformLocation(program, "slice");
 		uv_shift_uniform = glGetUniformLocation(program, "uv_shift");
 		first_color_uniform = glGetUniformLocation(program, "first_color");
@@ -506,9 +592,64 @@ struct figure_painter::implementation {
 		return true;
 	}
 
+	bool prepare_ring(figure_files& files) {
+		if(ring_state != progress::waiting)
+			return ring_state == progress::ready;
+		ring_state = progress::missing;
+
+		std::string contents;
+		if(files.read("gfx\\test\\selection.dds", contents))
+			ring_texture = files.make_texture(contents);
+		if(!ring_texture)
+			return false;
+		ring_program = make_program(ring_vertex_source, ring_fragment_source, { "corner" });
+		if(!ring_program)
+			return false;
+		ring_place_uniform = glGetUniformLocation(ring_program, "ring");
+		ring_turned_uniform = glGetUniformLocation(ring_program, "turned");
+		ring_camera_uniform = glGetUniformLocation(ring_program, "camera");
+		ring_gamma_uniform = glGetUniformLocation(ring_program, "gamma");
+		glUseProgram(ring_program);
+		glUniform1i(glGetUniformLocation(ring_program, "picture"), 0);
+
+		float const corners[] = { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
+		glGenVertexArrays(1, &ring_vertex_array);
+		glGenBuffers(1, &ring_buffer);
+		glBindVertexArray(ring_vertex_array);
+		glBindBuffer(GL_ARRAY_BUFFER, ring_buffer);
+		glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(sizeof(corners)), corners, GL_STATIC_DRAW);
+		glEnableVertexAttribArray(0);
+		glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, GLsizei(2 * sizeof(float)), nullptr);
+		glBindVertexArray(0);
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		ring_state = progress::ready;
+		return true;
+	}
+
 	//
 	// drawing
 	//
+
+	void draw_rings(figure_files& files, figure_camera const& camera, std::vector<ground_ring> const& rings, float gamma) {
+		if(rings.empty() || !prepare_ring(files))
+			return;
+		glUseProgram(ring_program);
+		glUniform4f(ring_camera_uniform, std::cos(camera.angle), std::sin(camera.angle), camera.distance, camera.aspect);
+		glUniform2f(ring_turned_uniform, std::cos(ring_speed * time), std::sin(ring_speed * time));
+		glUniform1f(ring_gamma_uniform, gamma);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, ring_texture);
+		glBindVertexArray(ring_vertex_array);
+		glDisable(GL_DEPTH_TEST);
+		glDisable(GL_CULL_FACE);
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		for(auto const& r : rings) {
+			glUniform3f(ring_place_uniform, r.x, r.y, r.radius);
+			glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+		}
+		glBindVertexArray(0);
+	}
 
 	std::vector<unit_files::matrix> const& find_pose(int32_t model, int32_t animation, float phase) {
 		auto const step = uint32_t(std::clamp(phase, 0.0f, 1.0f) * 255.0f);
@@ -530,22 +671,18 @@ struct figure_painter::implementation {
 		return kind == part_kind::shadow ? 0 : kind == part_kind::smoke ? 2 : 1;
 	}
 
-	void draw_figure(figure const& f, float depth, float depth_range, float screen_width, float screen_height) {
+	void draw_figure(figure_camera const& camera, figure const& f, float depth, float depth_range) {
 		auto const& c = costumes[f.costume];
 
-		unit_files::matrix from_above;
-		from_above.m[1][1] = std::cos(tilt);
-		from_above.m[1][2] = -std::sin(tilt);
-		from_above.m[2][1] = std::sin(tilt);
-		from_above.m[2][2] = std::cos(tilt);
-		unit_files::matrix turned;
-		turned.m[0][0] = std::cos(f.turn);
-		turned.m[0][2] = std::sin(f.turn);
-		turned.m[2][0] = -std::sin(f.turn);
-		turned.m[2][2] = std::cos(f.turn);
-		auto const view = from_above * turned;
+		// The camera is so high above the ground that it would see little more than helmets. So the figures lean back, and those that are not in the
+		// middle of the screen are turned half way towards the camera. Their shadows lie flat on the ground.
+		float const feet[3] = { f.x, f.y * std::cos(camera.angle), -camera.distance - f.y * std::sin(camera.angle) };
+		float const lean = 0.56f + 0.4f * camera.angle;
+		auto const upright = turn_right(0.5f * std::atan(feet[0] / feet[2])) * lean_forward(quarter_turn - lean - 0.5f * std::atan(feet[1] / feet[2]));
+		auto const standing = upright * turn_right(f.turn);
+		auto const lying = lean_forward(quarter_turn - camera.angle) * turn_right(f.turn);
 
-		bases.assign(c.pieces.size(), view);
+		bases.assign(c.pieces.size(), unit_files::matrix{});
 		piece_nodes.assign(c.pieces.size(), nullptr);
 		for(size_t i = 0; i < c.pieces.size(); ++i) {
 			auto const& p = c.pieces[i];
@@ -563,14 +700,15 @@ struct figure_painter::implementation {
 			piece_nodes[i] = &find_pose(p.model, p.animations[size_t(f.action)], f.phase);
 		}
 
-		glUniform4f(place_uniform, 2.0f * f.x / screen_width - 1.0f, 1.0f - 2.0f * f.y / screen_height, 2.0f * f.size / screen_width,
-			2.0f * f.size / screen_height);
+		glUniform3fv(feet_uniform, 1, feet);
+		glUniform1f(size_uniform, f.size);
+		glUniform2f(lens_uniform, camera.distance / camera.aspect, camera.distance);
 		glUniform2f(slice_uniform, depth, depth_range / reach);
 		glUniform3fv(first_color_uniform, 1, f.first_color.data());
 		glUniform3fv(second_color_uniform, 1, f.second_color.data());
-		glUniform4f(lowest_uniform, 0.0f, std::cos(tilt), std::sin(tilt), c.at_sea ? 0.0f : -reach);
 
 		for(int32_t pass = 0; pass < 3; ++pass) { // shadows, then what is solid, then smoke
+			glUniform4f(lowest_uniform, upright.m[0][1], upright.m[1][1], upright.m[2][1], c.at_sea && pass != 0 ? 0.0f : -reach);
 			for(size_t i = 0; i < c.pieces.size(); ++i) {
 				if(!piece_nodes[i])
 					continue;
@@ -580,7 +718,7 @@ struct figure_painter::implementation {
 
 				for(size_t j = 0; j < m.data.bones.size(); ++j) {
 					auto const& bone = m.data.bones[j];
-					auto const rows = bases[i] * (*piece_nodes[i])[bone.node] * bone.from_rest;
+					auto const rows = (pass == 0 ? lying : standing) * bases[i] * (*piece_nodes[i])[bone.node] * bone.from_rest;
 					static_assert(sizeof(rows.m) == 12 * sizeof(float));
 					std::memcpy(&bone_rows[j * 12], rows.m, sizeof(rows.m));
 				}
@@ -636,11 +774,14 @@ int32_t figure_painter::find_costume(figure_files& files, std::string_view unit,
 	return index;
 }
 
-bool figure_painter::draw(figure_files& files, std::vector<figure> const& figures, float screen_width, float screen_height, float time, float gamma) {
+bool figure_painter::draw(figure_files& files, figure_camera const& camera, std::vector<ground_ring> const& rings, std::vector<figure> const& figures,
+		float time, float gamma) {
 	++impl->frame;
 	impl->time = time;
 	impl->files_read = 0;
 	impl->frame_start = std::chrono::steady_clock::now();
+
+	impl->draw_rings(files, camera, rings, gamma);
 
 	std::vector<figure const*> ready;
 	bool complete = true;
@@ -669,7 +810,7 @@ bool figure_painter::draw(figure_files& files, std::vector<figure> const& figure
 	// each figure has its own part of the depth buffer, from the back to the front
 	float const range = 1.0f / float(ready.size());
 	for(size_t i = 0; i < ready.size(); ++i)
-		impl->draw_figure(*ready[i], 1.0f - range * float(2 * i + 1), range, screen_width, screen_height);
+		impl->draw_figure(camera, *ready[i], 1.0f - range * float(2 * i + 1), range);
 
 	glDepthMask(GL_TRUE);
 	glDepthFunc(GL_LESS);
