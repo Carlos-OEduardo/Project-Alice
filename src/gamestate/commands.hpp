@@ -851,6 +851,10 @@ bool is_console_command(command_type t);
 
 void set_national_focus(sys::state& state, dcon::nation_id source, dcon::state_instance_id target_state, dcon::national_focus_id focus);
 bool can_set_national_focus(sys::state& state, dcon::nation_id source, dcon::state_instance_id target_state, dcon::national_focus_id focus);
+// true if all focuses are in use, and removing one of them would allow this one to be set
+bool can_replace_national_focus(sys::state& state, dcon::nation_id source, dcon::state_instance_id target_state, dcon::national_focus_id focus);
+// true if there is a focus that can be set in the state, even if only in place of another one
+bool can_choose_national_focus(sys::state& state, dcon::nation_id source, dcon::state_instance_id target_state);
 
 void start_research(sys::state& state, dcon::nation_id source, dcon::technology_id tech);
 bool can_start_research(sys::state& state, dcon::nation_id source, dcon::technology_id tech);

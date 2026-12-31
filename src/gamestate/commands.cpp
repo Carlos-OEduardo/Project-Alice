@@ -157,50 +157,83 @@ void set_national_focus(sys::state& state, dcon::nation_id source, dcon::state_i
 
 }
 
+// whether the focus suits the state, leaving aside how many focuses are in use
+static bool national_focus_suits_state(sys::state& state, dcon::nation_id source, dcon::state_instance_id target_state,
+		dcon::national_focus_id focus) {
+	auto state_owner = state.world.state_instance_get_nation_from_state_ownership(target_state);
+
+	if(state_owner == source) {
+		if(focus == state.national_definitions.flashpoint_focus)
+			return false;
+		if(auto ideo = state.world.national_focus_get_ideology(focus); ideo) {
+			if(state.world.ideology_get_enabled(ideo) == false ||
+					(state.world.ideology_get_is_civilized_only(ideo) && !state.world.nation_get_is_civilized(source))) {
+				return false;
+			}
+		}
+		auto prov = state.world.state_instance_get_capital(target_state);
+		auto k = state.world.national_focus_get_limit(focus);
+		if(k && !trigger::evaluate(state, k, trigger::to_generic(prov), trigger::to_generic(state_owner), -1))
+			return false;
+		return true;
+	} else if(focus == state.national_definitions.flashpoint_focus) {
+		auto pc = state.world.nation_get_primary_culture(source);
+		if(nations::nation_accepts_culture(state, state_owner, pc))
+			return false;
+
+		auto ident = state.world.nation_get_identity_from_identity_holder(source);
+		if(state.world.national_identity_get_is_not_releasable(ident))
+			return false;
+
+		bool state_contains_core = false;
+		province::for_each_province_in_state_instance(state, target_state, [&](dcon::province_id p) {
+			state_contains_core = state_contains_core || bool(state.world.get_core_by_prov_tag_key(p, ident));
+		});
+		bool rank_high = state.world.nation_get_rank(source) > uint16_t(state.defines.colonial_rank);
+		return state_contains_core && rank_high &&
+			bool(state.world.state_instance_get_nation_from_flashpoint_focus(target_state)) == false;
+	} else {
+		return false;
+	}
+}
+
+// whether a focus set in the state would only change, or move, one that is already in use
+static bool national_focus_already_counted(sys::state& state, dcon::nation_id source, dcon::state_instance_id target_state) {
+	if(state.world.state_instance_get_nation_from_state_ownership(target_state) == source)
+		return bool(state.world.state_instance_get_owner_focus(target_state));
+	else
+		return bool(state.world.nation_get_state_from_flashpoint_focus(source));
+}
+
 bool can_set_national_focus(sys::state& state, dcon::nation_id source, dcon::state_instance_id target_state,
 		dcon::national_focus_id focus) {
 	if(!focus) {
 		return true;
 	} else {
-		auto num_focuses_set = nations::national_focuses_in_use(state, source);
-		auto num_focuses_total = nations::max_national_focuses(state, source);
-		auto state_owner = state.world.state_instance_get_nation_from_state_ownership(target_state);
-
-		if(state_owner == source) {
-			if(focus == state.national_definitions.flashpoint_focus)
-				return false;
-			if(auto ideo = state.world.national_focus_get_ideology(focus); ideo) {
-				if(state.world.ideology_get_enabled(ideo) == false ||
-						(state.world.ideology_get_is_civilized_only(ideo) && !state.world.nation_get_is_civilized(source))) {
-					return false;
-				}
-			}
-			auto prov = state.world.state_instance_get_capital(target_state);
-			auto k = state.world.national_focus_get_limit(focus);
-			if(k && !trigger::evaluate(state, k, trigger::to_generic(prov), trigger::to_generic(state_owner), -1))
-				return false;
-			return num_focuses_set < num_focuses_total || bool(state.world.state_instance_get_owner_focus(target_state));
-		} else if (focus == state.national_definitions.flashpoint_focus) {
-			auto pc = state.world.nation_get_primary_culture(source);
-			if(nations::nation_accepts_culture(state, state_owner, pc))
-				return false;
-
-			auto ident = state.world.nation_get_identity_from_identity_holder(source);
-			if(state.world.national_identity_get_is_not_releasable(ident))
-				return false;
-
-			bool state_contains_core = false;
-			province::for_each_province_in_state_instance(state, target_state, [&](dcon::province_id p) {
-				state_contains_core = state_contains_core || bool(state.world.get_core_by_prov_tag_key(p, ident));
-			});
-			bool rank_high = state.world.nation_get_rank(source) > uint16_t(state.defines.colonial_rank);
-			return state_contains_core && rank_high &&
-				(num_focuses_set < num_focuses_total || bool(state.world.nation_get_state_from_flashpoint_focus(source))) &&
-				bool(state.world.state_instance_get_nation_from_flashpoint_focus(target_state)) == false;
-		} else {
-			return false;
-		}
+		return national_focus_suits_state(state, source, target_state, focus) &&
+			(national_focus_already_counted(state, source, target_state) ||
+				nations::national_focuses_in_use(state, source) < nations::max_national_focuses(state, source));
 	}
+}
+
+bool can_replace_national_focus(sys::state& state, dcon::nation_id source, dcon::state_instance_id target_state,
+		dcon::national_focus_id focus) {
+	// if there are more in use than allowed, removing one of them does not make room for another
+	return bool(focus) && !national_focus_already_counted(state, source, target_state) &&
+		nations::national_focuses_in_use(state, source) == nations::max_national_focuses(state, source) &&
+		national_focus_suits_state(state, source, target_state, focus);
+}
+
+bool can_choose_national_focus(sys::state& state, dcon::nation_id source, dcon::state_instance_id target_state) {
+	if(!national_focus_already_counted(state, source, target_state) &&
+			nations::national_focuses_in_use(state, source) > nations::max_national_focuses(state, source)) {
+		return false;
+	}
+	for(auto nfid : state.world.in_national_focus) {
+		if(national_focus_suits_state(state, source, target_state, nfid))
+			return true;
+	}
+	return false;
 }
 
 void execute_set_national_focus(sys::state& state, dcon::nation_id source, dcon::state_instance_id target_state, dcon::national_focus_id focus) {
