@@ -1467,13 +1467,13 @@ demand;Demand
 supply_demand_ratio;Supply-demand ratio
 balance;Balance
 market_stockpiles;In stock
-national_stockpile;Government Stockpile
-government_need;Government procurement
-factory_need;Factory inputs
-pop_need;Population needs
+national_stockpile;Stockpile
+government_need;State needs
+factory_need;Factory use
+pop_need;Pop needs
 rgo_production;RGO output
-artisan_production;Artisans output
-factory_production;Factories output
+artisan_production;Artisans
+factory_production;Factories
 artisan_distribution;Artisans priorities
 produced_nation;Production
 consumed_nation;Consumption
@@ -1482,10 +1482,11 @@ demanded_nation;Demand
 method_name;Name
 method_input;Inputs cost
 method_output;Outputs cost
-method_profit;Profit (expected)
+method_profit;Profit
 method_margin;Margin
 method_cost;Build cost
 method_payback;Payback time
+method_research;Experience
 change_pname_to;Change $x$ party name to $text$
 change_rpname_to;Change ruling party name to $text$
 change_pposition_to;Change $x$ party position to $text$
