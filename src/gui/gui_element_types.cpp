@@ -620,8 +620,8 @@ ogl::color3f get_text_color(sys::state& state, text::text_color text_color) {
 		return ogl::color3f{1.f, 0.7f, 0.1f};
 	case text::text_color::lilac:
 		return ogl::color3f{0.8f, 0.7f, 0.3f};
-	case text::text_color::light_grey:
-		return ogl::color3f{0.5f, 0.5f, 0.5f};
+	case text::text_color::light_grey: // at 0.5 it could hardly be read on the dark red of the tooltips
+		return ogl::color3f{0.72f, 0.72f, 0.72f};
 	case text::text_color::dark_red:
 		if(state.user_settings.color_blind_mode == sys::color_blind_mode::deutan || state.user_settings.color_blind_mode == sys::color_blind_mode::protan) {
 			return ogl::color3f{ 0.42f, 0.42f, 1.f }; //Remap to blue

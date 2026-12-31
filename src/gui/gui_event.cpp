@@ -1169,11 +1169,22 @@ bool events_pause_test(sys::state& state) {
 	auto const pending = [](event_pool_slot slot) {
 		return pending_events[uint8_t(slot)] > 0;
 	};
-	return (waits_for(sys::message_setting_type::province_event) && pending(event_pool_slot::province))
+	// What has happened but has no window yet: a day passes faster than a window opens, and the game would
+	// otherwise stop some days after the event.
+	auto const window_to_come = [&](auto const& queue) {
+		return state.network_mode == sys::network_mode_type::single_player && bool(state.local_player_nation)
+			&& state.current_scene.accept_events && !queue.empty();
+	};
+	bool const waits_for_nation = waits_for(sys::message_setting_type::national_event) || waits_for(sys::message_setting_type::major_event);
+	return (waits_for(sys::message_setting_type::province_event)
+			&& (pending(event_pool_slot::province) || window_to_come(state.new_p_event) || window_to_come(state.new_f_p_event)))
 		|| (waits_for(sys::message_setting_type::national_event) && (pending(event_pool_slot::country) || pending(event_pool_slot::country_election)))
 		|| (waits_for(sys::message_setting_type::major_event) && pending(event_pool_slot::country_major))
-		|| (waits_for(sys::message_setting_type::land_battle_over) && open_land_battle_results.load(std::memory_order::acquire) > 0)
-		|| (waits_for(sys::message_setting_type::naval_battle_over) && open_naval_battle_results.load(std::memory_order::acquire) > 0);
+		|| (waits_for_nation && (window_to_come(state.new_n_event) || window_to_come(state.new_f_n_event)))
+		|| (waits_for(sys::message_setting_type::land_battle_over)
+			&& (open_land_battle_results.load(std::memory_order::acquire) > 0 || window_to_come(state.land_battle_reports)))
+		|| (waits_for(sys::message_setting_type::naval_battle_over)
+			&& (open_naval_battle_results.load(std::memory_order::acquire) > 0 || window_to_come(state.naval_battle_reports)));
 }
 
 template<typename T>

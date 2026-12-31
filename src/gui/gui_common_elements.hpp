@@ -2039,6 +2039,8 @@ struct remove_focus_notification { // the focus in this state is given up for th
 	dcon::state_instance_id location;
 };
 
+inline std::string get_short_focus_name(sys::state& state, dcon::national_focus_id nfid);
+
 class national_focus_icon : public button_element_base {
 public:
 	void on_update(sys::state& state) noexcept override {
@@ -2085,6 +2087,9 @@ public:
 			if(command::can_replace_national_focus(state, state.local_player_nation, sid, content)) {
 				text::add_line_break_to_layout(state, contents);
 				text::add_line(state, contents, "pw_all_focuses_used");
+				// and what a click does then, in the words of the window that it opens
+				auto focus_name = get_short_focus_name(state, content);
+				text::add_line(state, contents, "nf_overwrite_header", text::variable_type::nf, std::string_view(focus_name));
 			}
 		}
 	}

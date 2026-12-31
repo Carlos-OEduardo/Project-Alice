@@ -193,7 +193,13 @@ std::unique_ptr<element_base> province_view_window::make_child(sys::state& state
 		nf_win = ptr.get();
 		return ptr;
 	} else if(name == "local_economy_view") {
+		// It opened on top of the province window and hid it, with the button that closes it. It now stays closed
+		// until that button is used, and opens beside the window, where alice.gui places it.
 		auto ptr = alice_ui::make_province_economy_overview_body(state);
+		auto const& place = state.ui_defs.gui[id];
+		ptr->base_data.position = place.position;
+		ptr->base_data.flags = uint8_t((ptr->base_data.flags & ~element_data::orientation_mask) | (place.flags & element_data::orientation_mask));
+		ptr->set_visible(state, false);
 		economy_window = ptr.get();
 		return ptr;
 	} if(name == "toggle-economy-province") {
