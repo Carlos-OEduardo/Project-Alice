@@ -309,6 +309,13 @@ struct notify_setting_update { };
 
 class options_menu_window : public window_element_base {
 	bool setting_changed = false;
+public:
+	void save_changes(sys::state& state) noexcept {
+		if(setting_changed)
+			state.save_user_settings();
+		setting_changed = false;
+	}
+private:
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
 		if(name == "close_button") {
 			return make_element_by_type<generic_close_button>(state, id);
@@ -452,8 +459,7 @@ class options_menu_window : public window_element_base {
 		}
 	}
 	void on_hide(sys::state& state) noexcept override {
-		if(setting_changed)
-			state.save_user_settings();
+		save_changes(state);
 	}
 	message_result get(sys::state& state, Cyto::Any& payload) noexcept override {
 		if(payload.holds_type<notify_setting_update>()) {
@@ -545,6 +551,14 @@ public:
 			return ptr;
 		} else {
 			return nullptr;
+		}
+	}
+
+	void on_hide(sys::state& state) noexcept override {
+		// the windows inside this one stay open, and do not know that they can no longer be seen
+		for(auto menu : { controls_menu, graphics_menu, audio_menu }) {
+			if(menu)
+				menu->save_changes(state);
 		}
 	}
 
@@ -640,6 +654,14 @@ public:
 			return ptr;
 		} else {
 			return nullptr;
+		}
+	}
+
+	void on_hide(sys::state& state) noexcept override {
+		// the windows inside this one stay open, and do not know that they can no longer be seen
+		for(auto menu : { controls_menu, graphics_menu, audio_menu }) {
+			if(menu)
+				menu->save_changes(state);
 		}
 	}
 
