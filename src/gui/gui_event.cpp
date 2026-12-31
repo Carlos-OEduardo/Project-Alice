@@ -915,19 +915,110 @@ public:
 		update(state);
 	}
 };
-class election_party_entry : public listbox_row_element_base<dcon::political_party_id> {
-	simple_text_element_base* partyname = nullptr;
-	simple_text_element_base* partyvalue = nullptr;
+constexpr int32_t smallest_row_letters = 9;
+constexpr int32_t gap_between_row_texts = 6;
+
+// A text in one line that gets its place, its room and its letters from the row it stands in. If it is cut, the tooltip shows
+// the whole of it.
+class election_row_text : public simple_text_element_base {
+	bool text_is_cut = false;
 public:
+	uint16_t full_size_font = 0;
+
+	void on_create(sys::state& state) noexcept override {
+		full_size_font = base_data.data.text.font_handle;
+		simple_text_element_base::on_create(state);
+	}
+	void write(sys::state& state, std::string const& new_text, int32_t left, int32_t right, uint16_t font_id) {
+		auto const width = std::max(right - left, 0);
+		if(new_text == cached_text && int32_t(base_data.position.x) == left && int32_t(base_data.size.x) == width && base_data.data.text.font_handle == font_id)
+			return;
+		base_data.position.x = int16_t(left);
+		base_data.size.x = int16_t(width);
+		base_data.data.text.font_handle = font_id;
+		text_is_cut = width_in_one_line(state, new_text, font_id) >= float(width - 2 * base_data.data.text.border_size.x);
+		cached_text.clear();
+		internal_layout.contents.clear();
+		internal_layout.number_of_lines = 0;
+		set_text(state, new_text);
+	}
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return text_is_cut ? tooltip_behavior::tooltip : tooltip_behavior::no_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		auto box = text::open_layout_box(contents);
+		text::add_unparsed_text_to_layout_box(state, contents, box, cached_text);
+		text::close_layout_box(contents, box);
+	}
+};
+
+// The two texts of a row in the lists of parties: the name at the left and what the list tells about the party at the right.
+// The one at the right takes the room it needs, and the name gets the rest of the row.
+struct election_row_texts {
+	election_row_text* name = nullptr;
+	election_row_text* value = nullptr;
+	int32_t left = 0;
+	int32_t full_right = 0;
+	int32_t right = 0; // less than the one above while the list has a scroll bar
+	uint16_t font_id = 0;
+
+	// The largest letters with which both texts fit in every row. A row too long even for the smallest ones does not count, since
+	// its name is cut anyway.
+	uint16_t fitting_letters(sys::state& state, std::vector<std::pair<std::string, std::string>> const& rows) const {
+		auto font = name->full_size_font;
+		if(state.user_settings.use_classic_fonts) // the classic fonts exist only in the sizes of their files
+			return font;
+		auto smallest = font;
+		while(text::size_from_font_id(smallest) > smallest_row_letters)
+			--smallest; // the size is kept in the lowest bits
+		auto const room = float(right - left - 2 * name->base_data.data.text.border_size.x - gap_between_row_texts - 3);
+		for(auto const& row : rows) {
+			if(width_in_one_line(state, row.first, smallest) + width_in_one_line(state, row.second, smallest) >= room)
+				continue;
+			while(font != smallest && width_in_one_line(state, row.first, font) + width_in_one_line(state, row.second, font) >= room)
+				--font;
+		}
+		return font;
+	}
+	void write(sys::state& state, std::string const& name_text, std::string const& value_text) {
+		auto const font = font_id != 0 ? font_id : name->full_size_font;
+		auto const border = int32_t(name->base_data.data.text.border_size.x);
+		auto const value_start = right - border - int32_t(width_in_one_line(state, value_text, font)) - 2;
+		value->write(state, value_text, value_start - border, right, font);
+		name->write(state, name_text, left, value_start - gap_between_row_texts + border, font);
+	}
+};
+
+// chooses the letters and the right end of the rows of a list of parties, before the rows are written
+template<typename row_type>
+void lay_out_election_rows(sys::state& state, std::vector<row_type*> const& row_windows, std::vector<std::pair<std::string, std::string>> const& rows, int32_t list_width) {
+	if(row_windows.empty())
+		return;
+	bool const has_scroll_bar = rows.size() > row_windows.size(); // it begins where the list ends
+	for(auto row : row_windows)
+		row->texts.right = has_scroll_bar ? std::min(row->texts.full_right, list_width) : row->texts.full_right;
+	auto const letters = row_windows[0]->texts.fitting_letters(state, rows);
+	for(auto row : row_windows)
+		row->texts.font_id = letters;
+}
+
+class election_party_entry : public listbox_row_element_base<dcon::political_party_id> {
+public:
+	election_row_texts texts;
+
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
 		if(name == "legend_color") {
 			return make_element_by_type<ideology_plupp>(state, id);
 		} else if(name == "legend_title") {
-			return make_element_by_type<generic_name_text<dcon::political_party_id>>(state, id);
+			auto ptr = make_element_by_type<election_row_text>(state, id);
+			texts.name = ptr.get();
+			texts.left = ptr->base_data.position.x;
+			return ptr;
 		} else if(name == "legend_desc") {
-			auto ptr = make_element_by_type<simple_text_element_base>(state, id);
+			auto ptr = make_element_by_type<election_row_text>(state, id);
 			ptr->base_data.position.x += 4;	// Nudge
-			partyvalue = ptr.get();
+			texts.value = ptr.get();
+			texts.full_right = texts.right = ptr->base_data.position.x + ptr->base_data.size.x;
 			return ptr;
 		} else if(name == "legend_value") {
 			return make_element_by_type<invisible_element>(state, id);
@@ -936,9 +1027,13 @@ public:
 		}
 	}
 
+	static std::string policy_name(sys::state& state, dcon::political_party_id party, dcon::issue_id issue) {
+		return text::produce_simple_string(state, dcon::fatten(state.world, party).get_party_issues(issue).get_name());
+	}
+
 	void on_update(sys::state& state) noexcept override {
 		auto issid = retrieve<dcon::issue_id>(state, parent);
-		partyvalue->set_text(state, text::produce_simple_string(state, dcon::fatten(state.world, content).get_party_issues(issid).get_name()));
+		texts.write(state, text::produce_simple_string(state, state.world.political_party_get_name(content)), policy_name(state, content, issid));
 	}
 
 	message_result get(sys::state& state, Cyto::Any& payload) noexcept override {
@@ -958,42 +1053,51 @@ protected:
 public:
 	void on_update(sys::state& state) noexcept override {
 		auto n = retrieve<dcon::nation_id>(state, parent);
+		auto issid = retrieve<dcon::issue_id>(state, parent);
 		row_contents.clear();
 		nations::get_active_political_parties(state, n, row_contents);
+		std::vector<std::pair<std::string, std::string>> rows;
+		for(auto party : row_contents)
+			rows.emplace_back(text::produce_simple_string(state, state.world.political_party_get_name(party)), election_party_entry::policy_name(state, party, issid));
+		lay_out_election_rows(state, row_windows, rows, int32_t(base_data.size.x));
 		update(state);
 	}
 };
 class election_popularity_entry : public listbox_row_element_base<dcon::political_party_id> {
 public:
-	simple_text_element_base* partyname = nullptr;
-	simple_text_element_base* partyvalue = nullptr;
-public:
+	election_row_texts texts;
+
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
 		if(name == "legend_color") {
 			return make_element_by_type<ideology_plupp>(state, id);
 		} else if(name == "legend_title") {
-			auto ptr = make_element_by_type<simple_text_element_base>(state, id);
-			partyname = ptr.get();
+			auto ptr = make_element_by_type<election_row_text>(state, id);
+			texts.name = ptr.get();
+			texts.left = ptr->base_data.position.x;
 			return ptr;
 		} else if(name == "legend_desc") {
 			return make_element_by_type<simple_text_element_base>(state, id);
 		} else if(name == "legend_value") {
-			auto ptr = make_element_by_type<simple_text_element_base>(state, id);
+			auto ptr = make_element_by_type<election_row_text>(state, id);
 			ptr->base_data.position.x += 3;	// Nudge
-			partyvalue = ptr.get();
+			texts.value = ptr.get();
+			texts.full_right = texts.right = ptr->base_data.position.x + ptr->base_data.size.x;
 			return ptr;
 		} else {
 			return nullptr;
 		}
 	}
+
+	static std::string support(sys::state& state, dcon::political_party_id party, dcon::nation_id n) {
+		auto const total = state.world.nation_get_demographics(n, demographics::total);
+		if(total <= 0.f)
+			return std::string{};
+		return text::format_percentage(state.world.nation_get_demographics(n, demographics::to_key(state, state.world.political_party_get_ideology(party))) / total, 0);
+	}
+
 	void on_update(sys::state& state) noexcept override {
 		auto n = retrieve<dcon::nation_id>(state, parent);
-		auto fat = dcon::fatten(state.world, content);
-		partyname->set_text(state, text::produce_simple_string(state, state.world.political_party_get_name(content)));
-		auto const total = state.world.nation_get_demographics(n, demographics::total);
-		if(total > 0.f) {
-			partyvalue->set_text(state, text::format_percentage(state.world.nation_get_demographics(n, demographics::to_key(state, fat.get_ideology().id)) / total, 0));
-		}
+		texts.write(state, text::produce_simple_string(state, state.world.political_party_get_name(content)), support(state, content, n));
 	}
 	message_result get(sys::state& state, Cyto::Any& payload) noexcept override {
 		if(payload.holds_type<dcon::ideology_id>()) {
@@ -1014,6 +1118,10 @@ public:
 		auto n = retrieve<dcon::nation_id>(state, parent);
 		row_contents.clear();
 		nations::get_active_political_parties(state, n, row_contents);
+		std::vector<std::pair<std::string, std::string>> rows;
+		for(auto party : row_contents)
+			rows.emplace_back(text::produce_simple_string(state, state.world.political_party_get_name(party)), election_popularity_entry::support(state, party, n));
+		lay_out_election_rows(state, row_windows, rows, int32_t(base_data.size.x));
 		update(state);
 	}
 };
