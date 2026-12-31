@@ -9012,19 +9012,19 @@ void update_siege_progress(sys::state& state) {
 						orc = state.world.province_get_former_rebel_controller(prov)](sys::state& state, text::layout_base& contents) {
 
 						text::add_line(state, contents, "msg_siegeover_1", text::variable_type::x, prov);
-						if(oc)
-							text::add_line(state, contents, "msg_siegeover_2", text::variable_type::x, oc);
-						else
-							text::add_line(state, contents, "msg_siegeover_3", text::variable_type::x, state.world.rebel_type_get_title(state.world.rebel_faction_get_type(orc)));
 						if(cc)
-							text::add_line(state, contents, "msg_siegeover_4", text::variable_type::x, cc);
+							text::add_line(state, contents, "msg_siegeover_4", text::variable_type::y, cc);
 						else
-							text::add_line(state, contents, "msg_siegeover_5", text::variable_type::x, state.world.rebel_type_get_title(state.world.rebel_faction_get_type(crc)));
+							text::add_line(state, contents, "msg_siegeover_5", text::variable_type::y, state.world.rebel_type_get_title(state.world.rebel_faction_get_type(crc)));
+						if(oc)
+							text::add_line(state, contents, "msg_siegeover_2", text::variable_type::y, oc);
+						else
+							text::add_line(state, contents, "msg_siegeover_3", text::variable_type::y, state.world.rebel_type_get_title(state.world.rebel_faction_get_type(orc)));
 					},
 					"msg_siegeover_title",
 					cc, oc, dcon::nation_id{},
 					sys::message_base_type::siegeover,
-					dcon::province_id{ }
+					prov
 				});
 			}
 
