@@ -3,6 +3,7 @@
 #include "constants.hpp"
 #include "gui_common_elements.hpp"
 #include "gui_element_types.hpp"
+#include "gui_message_type_window.hpp"
 
 namespace ui {
 
@@ -111,7 +112,10 @@ inline std::string get_setting_text_key(int32_t type) {
 		"amsg_bankruptcy", //bankruptcy
 		"amsg_entered_automatic_alliance",//entered_automatic_alliance
 		"amsg_chat_message",//chat_message
-		"amsg_embargo"
+		"amsg_embargo",
+		"amsg_embargo",
+		"landbattleover_setup", // land_battle_over
+		"navalbattleover_setup" // naval_battle_over
 	};
 	return std::string{key_str[type]};
 }
@@ -130,6 +134,9 @@ public:
 			current = state.user_settings.interesting_message_settings[base_index];
 		} else if constexpr(category == 2) {
 			current = state.user_settings.other_message_settings[base_index];
+		}
+		if constexpr(category != 0) { // only the battles of the player are reported
+			disabled = base_index == int32_t(sys::message_setting_type::land_battle_over) || base_index == int32_t(sys::message_setting_type::naval_battle_over);
 		}
 
 		if((current & sys::message_response::pause) != 0) {
@@ -277,6 +284,8 @@ public:
 		row_contents.clear();
 		for(uint32_t i = 0; i <= 103; ++i)
 			row_contents.push_back(i);
+		row_contents.push_back(int32_t(sys::message_setting_type::land_battle_over));
+		row_contents.push_back(int32_t(sys::message_setting_type::naval_battle_over));
 		update(state);
 	}
 };
@@ -365,6 +374,7 @@ class message_log_text : public multiline_button_element_base {
 public:
 	void on_update(sys::state& state) noexcept override;
 	void button_action(sys::state& state) noexcept override;
+	void button_right_action(sys::state& state) noexcept override;
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
 		return tooltip_behavior::variable_tooltip;
 	}

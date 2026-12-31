@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gui_element_types.hpp"
+#include "gui_message_type_window.hpp"
 #include "military.hpp"
 #include "gui_land_combat.hpp"
 
@@ -1902,9 +1903,7 @@ class nc_goto_location_button : public button_element_base {
 	void button_action(sys::state& state) noexcept override {
 		military::naval_battle_report* report = retrieve< military::naval_battle_report*>(state, parent);
 		auto prov = report->location;
-		if(prov && prov.value < state.province_definitions.first_sea_province.value) {
-			state.set_selected_province(prov);
-			static_cast<ui::province_view_window*>(state.ui_state.province_window)->set_active_province(state, prov);
+		if(prov) {
 			if(state.map_state.get_zoom() < map::zoom_very_close)
 				state.map_state.zoom = map::zoom_very_close;
 			state.map_state.center_map_on_province(state, prov);
@@ -1957,6 +1956,9 @@ inline message_result naval_combat_end_popup::get(sys::state& state, Cyto::Any& 
 	if(payload.holds_type<military::naval_battle_report*>()) {
 		payload.emplace<military::naval_battle_report*>(&report);
 		return message_result::consumed;
+	} else if(payload.holds_type<message_type_settings>()) {
+		payload.emplace<message_type_settings>(sys::message_setting_type::naval_battle_over);
+		return message_result::consumed;
 	}
 	return window_element_base::get(state, payload);
 }
@@ -1976,11 +1978,12 @@ inline void naval_combat_end_popup::make_new_report(sys::state& state, military:
 		ptr->set_visible(state, true);
 		state.ui_state.root->add_child_to_front(std::move(ptr));
 	}
+	open_naval_battle_results.fetch_add(1, std::memory_order::acq_rel);
 }
 
 inline std::unique_ptr<element_base> naval_combat_end_popup::make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept {
 	if(name == "background") {
-		return make_element_by_type<draggable_target>(state, id);
+		return make_element_by_type<message_background>(state, id);
 	} else if(name == "combat_end_naval_lost") {
 		return make_element_by_type<nc_loss_image>(state, id);
 	} else if(name == "combat_end_naval_won") {
@@ -2089,6 +2092,8 @@ inline void nc_close_button::button_action(sys::state& state) noexcept {
 	assert(uptr);
 	std::unique_ptr<naval_combat_end_popup> ptr(static_cast<naval_combat_end_popup*>(uptr.release()));
 	naval_combat_end_popup::naval_reports_pool.push_back(std::move(ptr));
+	open_naval_battle_results.fetch_sub(1, std::memory_order::acq_rel);
+	state.game_state_updated.store(true, std::memory_order::release); // the game may have been waiting for this window
 }
 
 } // namespace ui

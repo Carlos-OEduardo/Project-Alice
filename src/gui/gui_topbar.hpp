@@ -1159,7 +1159,8 @@ class topbar_speed_indicator : public topbar_pause_button {
 public:
 	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
 		if(state.network_mode == sys::network_mode_type::single_player || state.network_mode == sys::network_mode_type::host) {
-			if(state.internally_paused || state.ui_pause.load(std::memory_order::acquire)) {
+			if(state.internally_paused || state.ui_pause.load(std::memory_order::acquire)
+					|| (state.network_mode == sys::network_mode_type::single_player && ui::events_pause_test(state))) {
 				frame = 0;
 			} else {
 				frame = state.actual_game_speed;

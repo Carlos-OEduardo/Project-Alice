@@ -1,6 +1,7 @@
 #pragma once
 
 #include "gui_element_types.hpp"
+#include "gui_message_type_window.hpp"
 #include "gui_province_window.hpp"
 #include "military.hpp"
 #include <gui_modifier_tooltips.hpp>
@@ -1619,6 +1620,9 @@ inline message_result land_combat_end_popup::get(sys::state& state, Cyto::Any& p
 	if(payload.holds_type<military::land_battle_report*>()) {
 		payload.emplace<military::land_battle_report*>(&report);
 		return message_result::consumed;
+	} else if(payload.holds_type<message_type_settings>()) {
+		payload.emplace<message_type_settings>(sys::message_setting_type::land_battle_over);
+		return message_result::consumed;
 	}
 	return window_element_base::get(state, payload);
 }
@@ -1638,11 +1642,12 @@ inline void land_combat_end_popup::make_new_report(sys::state& state, military::
 		ptr->set_visible(state, true);
 		state.ui_state.root->add_child_to_front(std::move(ptr));
 	}
+	open_land_battle_results.fetch_add(1, std::memory_order::acq_rel);
 }
 
 inline std::unique_ptr<element_base> land_combat_end_popup::make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept {
 	if(name == "background") {
-		return make_element_by_type<draggable_target>(state, id);
+		return make_element_by_type<message_background>(state, id);
 	} else if(name == "combat_end_land_lost") {
 		return make_element_by_type<lc_loss_image>(state, id);
 	} else if(name == "combat_end_land_won") {
@@ -1753,6 +1758,8 @@ inline void lc_close_button::button_action(sys::state& state) noexcept  {
 	assert(uptr);
 	std::unique_ptr<land_combat_end_popup> ptr(static_cast<land_combat_end_popup*>(uptr.release()));
 	land_combat_end_popup::land_reports_pool.push_back(std::move(ptr));
+	open_land_battle_results.fetch_sub(1, std::memory_order::acq_rel);
+	state.game_state_updated.store(true, std::memory_order::release); // the game may have been waiting for this window
 }
 
 

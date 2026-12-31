@@ -2,6 +2,7 @@
 
 #include "gui_common_elements.hpp"
 #include "gui_element_types.hpp"
+#include "gui_message_type_window.hpp"
 #include "notifications.hpp"
 
 namespace ui {
@@ -46,6 +47,11 @@ class message_body_text_internal : public simple_multiline_body_text {
 			msg->body(state, contents);
 		}
 	}
+
+public:
+	message_result on_rbutton_down(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mods) noexcept override {
+		return open_settings_of_shown_message(state, parent);
+	}
 };
 
 class message_body_text : public window_element_base {
@@ -57,6 +63,9 @@ public:
 	message_result get(sys::state& state, Cyto::Any& payload) noexcept override;
 	void on_update(sys::state& state) noexcept override;
 	message_result on_scroll(sys::state& state, int32_t x, int32_t y, float amount, sys::key_modifiers mods) noexcept override;
+	message_result on_rbutton_down(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mods) noexcept override {
+		return open_settings_of_shown_message(state, parent);
+	}
 	message_result test_mouse(sys::state& state, int32_t x, int32_t y, mouse_probe_type type) noexcept override {
 		return message_result::consumed;
 	}
@@ -234,7 +243,7 @@ public:
 		} else if(name == "rightshield") {
 			return make_element_by_type<message_flag_button>(state, id);
 		} else if(name == "background") {
-			auto ptr = make_element_by_type<draggable_target>(state, id);
+			auto ptr = make_element_by_type<message_background>(state, id);
 			ptr->base_data.size = base_data.size;
 			return ptr;
 		} else {
@@ -292,6 +301,10 @@ public:
 		} else if(payload.holds_type<message_dismiss_notification>()) {
 			messages.clear();
 			impl_on_update(state);
+			return message_result::consumed;
+		} else if(payload.holds_type<message_type_settings>()) {
+			if(!messages.empty())
+				payload.emplace<message_type_settings>(state, messages[index]);
 			return message_result::consumed;
 		} else if(payload.holds_type<notification::message*>()) {
 			if(messages.empty()) {

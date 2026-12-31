@@ -1,5 +1,6 @@
 #include "gui_event.hpp"
 #include "gui_leader_select.hpp"
+#include "gui_message_type_window.hpp"
 #include "gui_politics_window.hpp"
 #include "triggers.hpp"
 
@@ -8,6 +9,7 @@ namespace ui {
 static std::vector<std::unique_ptr<base_event_window>> event_pool[uint32_t(event_pool_slot::count)];
 static int32_t pending_events[uint32_t(event_pool_slot::count)];
 static std::vector<base_event_window*> pending_closure;
+static std::vector<base_event_window*> open_windows;
 
 void populate_event_submap(sys::state& state, text::substitution_map& sub, std::variant<event::pending_human_n_event, event::pending_human_f_n_event, event::pending_human_p_event, event::pending_human_f_p_event> const& phe) noexcept {
 	dcon::nation_id target_nation{};
@@ -277,30 +279,33 @@ void event_option_button::update_tooltip(sys::state& state, int32_t x, int32_t y
 	event_data_wrapper content = retrieve<event_data_wrapper>(state, parent);
 	auto index = retrieve<int32_t>(state, parent);
 
+	// while the game waits for the player there is no date on which the first option is taken without being chosen
+	bool const taken_in_time = index == 0 && (state.network_mode != sys::network_mode_type::single_player || !events_pause_test(state));
+
 	if(std::holds_alternative<event::pending_human_n_event>(content)) {
 		auto const& phe = std::get<event::pending_human_n_event>(content);
-		if(index == 0) {
+		if(taken_in_time) {
 			text::add_line(state, contents, "event_taken_auto", text::variable_type::date, phe.date + (int32_t)state.defines.alice_event_taken_auto_days);
 		}
 		effect_description(state, contents, state.world.national_event_get_options(phe.e)[index].effect, phe.primary_slot,
 				trigger::to_generic(phe.n), phe.from_slot, phe.r_lo, phe.r_hi);
 	} else if(std::holds_alternative<event::pending_human_f_n_event>(content)) {
 		auto const& phe = std::get<event::pending_human_f_n_event>(content);
-		if(index == 0) {
+		if(taken_in_time) {
 			text::add_line(state, contents, "event_taken_auto", text::variable_type::date, phe.date + (int32_t)state.defines.alice_event_taken_auto_days);
 		}
 		effect_description(state, contents, state.world.free_national_event_get_options(phe.e)[index].effect,
 				trigger::to_generic(phe.n), trigger::to_generic(phe.n), -1, phe.r_lo, phe.r_hi);
 	} else if(std::holds_alternative<event::pending_human_p_event>(content)) {
 		auto const& phe = std::get<event::pending_human_p_event>(content);
-		if(index == 0) {
+		if(taken_in_time) {
 			text::add_line(state, contents, "event_taken_auto", text::variable_type::date, phe.date + (int32_t)state.defines.alice_event_taken_auto_days);
 		}
 		effect_description(state, contents, state.world.provincial_event_get_options(phe.e)[index].effect,
 				trigger::to_generic(phe.p), trigger::to_generic(phe.p), phe.from_slot, phe.r_lo, phe.r_hi);
 	} else if(std::holds_alternative<event::pending_human_f_p_event>(content)) {
 		auto const& phe = std::get<event::pending_human_f_p_event>(content);
-		if(index == 0) {
+		if(taken_in_time) {
 			text::add_line(state, contents, "event_taken_auto", text::variable_type::date, phe.date + (int32_t)state.defines.alice_event_taken_auto_days);
 		}
 		effect_description(state, contents, state.world.free_provincial_event_get_options(phe.e)[index].effect,
@@ -1087,6 +1092,7 @@ message_result base_event_window::get(sys::state& state, Cyto::Any& payload) noe
 			std::unique_ptr<base_event_window> ptr(static_cast<base_event_window*>(uptr.release()));
 			event_pool[slot].push_back(std::move(ptr));
 			--pending_events[slot];
+			std::erase(open_windows, this);
 		}
 		return message_result::consumed;
 	} else if(payload.holds_type<politics_issue_sort_order>()) {
@@ -1152,19 +1158,22 @@ void close_expired_event_windows(sys::state& state) {
 }
 
 void clear_event_windows(sys::state& state) {
-	for(auto const& slot_pool : ui::event_pool) {
-		for(auto const& win : slot_pool) {
-			pending_closure.push_back(win.get());
-		}
-	}
+	pending_closure = open_windows;
 	close_expired_event_windows(state);
 }
 
 bool events_pause_test(sys::state& state) {
-	bool a = ((state.user_settings.self_message_settings[int32_t(sys::message_setting_type::province_event)] & sys::message_response::pause) != 0 && ui::pending_events[uint8_t(ui::event_pool_slot::province)] > 0);
-	bool b = ((state.user_settings.self_message_settings[int32_t(sys::message_setting_type::national_event)] & sys::message_response::pause) != 0 && ui::pending_events[uint8_t(ui::event_pool_slot::country)] > 0);
-	bool c = ((state.user_settings.self_message_settings[int32_t(sys::message_setting_type::major_event)] & sys::message_response::pause) != 0 && ui::pending_events[uint8_t(ui::event_pool_slot::country_major)] > 0);
-	return a || b || c;
+	auto const waits_for = [&](sys::message_setting_type type) {
+		return (state.user_settings.self_message_settings[int32_t(type)] & sys::message_response::pause) != 0;
+	};
+	auto const pending = [](event_pool_slot slot) {
+		return pending_events[uint8_t(slot)] > 0;
+	};
+	return (waits_for(sys::message_setting_type::province_event) && pending(event_pool_slot::province))
+		|| (waits_for(sys::message_setting_type::national_event) && (pending(event_pool_slot::country) || pending(event_pool_slot::country_election)))
+		|| (waits_for(sys::message_setting_type::major_event) && pending(event_pool_slot::country_major))
+		|| (waits_for(sys::message_setting_type::land_battle_over) && open_land_battle_results.load(std::memory_order::acquire) > 0)
+		|| (waits_for(sys::message_setting_type::naval_battle_over) && open_naval_battle_results.load(std::memory_order::acquire) > 0);
 }
 
 template<typename T>
@@ -1175,12 +1184,14 @@ void new_event_window_1(sys::state& state, event_data_wrapper& dat, event_pool_s
 		auto ptr = new_elm.get();
 		T* actual = static_cast<T*>(ptr);
 		actual->event_data = dat;
+		open_windows.push_back(actual);
 		actual->impl_on_update(state);
 		state.ui_state.root->add_child_to_front(std::move(new_elm));
 	} else {
 		std::unique_ptr<base_event_window> ptr = std::move(event_pool[slot].back());
 		event_pool[slot].pop_back();
 		ptr->event_data = dat;
+		open_windows.push_back(ptr.get());
 		if(!ptr->is_visible())
 			ptr->base_data.position = state.ui_defs.gui[state.ui_state.defs_by_name.find(state.lookup_key(T::window_element_name))->second.definition].position;
 		ptr->set_visible(state, true);
