@@ -320,6 +320,7 @@ bool render_models_checkbox::is_active(sys::state& state) noexcept {
 }
 void render_models_checkbox::button_action(sys::state& state) noexcept {
 	state.user_settings.render_models = !state.user_settings.render_models;
+	state.game_state_updated.store(true, std::memory_order::release); // so that the map knows which units there are
 	send(state, parent, notify_setting_update{});
 }
 

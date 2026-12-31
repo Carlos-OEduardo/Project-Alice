@@ -173,6 +173,13 @@ public:
 	bool is_active(sys::state& state) noexcept override;
 	void button_action(sys::state& state) noexcept override;
 };
+class render_models_label : public simple_text_element_base {
+public:
+	void on_reset_text(sys::state& state) noexcept override {
+		simple_text_element_base::on_reset_text(state);
+		set_text(state, text::produce_simple_string(state, "render_models_label"));
+	}
+};
 class black_map_font_checkbox : public checkbox_button {
 public:
 	bool is_active(sys::state& state) noexcept override;
@@ -364,7 +371,16 @@ class options_menu_window : public window_element_base {
 		} else if(name == "render_models_checkbox") {
 			return make_element_by_type<render_models_checkbox>(state, id);
 		} else if(name == "black_map_font_checkbox") {
+			// The option for the 3D units is not in the layout files. It goes right below this one.
+			auto models = make_element_by_type<render_models_checkbox>(state, id);
+			models->base_data.position.y += 24;
+			add_child_to_back(std::move(models));
 			return make_element_by_type<black_map_font_checkbox>(state, id);
+		} else if(name == "black_map_font_label") {
+			auto models = make_element_by_type<render_models_label>(state, id);
+			models->base_data.position.y += 24;
+			add_child_to_back(std::move(models));
+			return make_element_by_type<simple_text_element_base>(state, id);
 		} else if(name == "railroad_checkbox") {
 			return make_element_by_type<railroad_checkbox>(state, id);
 		} else if(name == "river_checkbox") {
