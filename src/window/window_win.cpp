@@ -1,6 +1,7 @@
 #include "window.hpp"
 #include "map.hpp"
 #include "opengl_wrapper.hpp"
+#include "picture_script.hpp"
 #include "resource.h"
 #include "system_state.hpp"
 #include "gui_element_base.hpp"
@@ -474,7 +475,7 @@ void create_window(sys::state& game_state, creation_parameters const& params) {
 		window::emit_error_message("Unable to register window class", true);
 	}
 
-	DWORD win32Style = !params.borderless_fullscreen ? (WS_VISIBLE | WS_CAPTION | WS_MINIMIZEBOX | WS_THICKFRAME | WS_MAXIMIZEBOX |
+	DWORD win32Style = params.script ? (WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS) : !params.borderless_fullscreen ? (WS_VISIBLE | WS_CAPTION | WS_MINIMIZEBOX | WS_THICKFRAME | WS_MAXIMIZEBOX |
 																												 WS_SYSMENU | WS_CLIPCHILDREN | WS_CLIPSIBLINGS)
 																									 : WS_VISIBLE | WS_BORDER | WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
 
@@ -486,7 +487,10 @@ void create_window(sys::state& game_state, creation_parameters const& params) {
 
 	SetCursor(LoadCursor(NULL, IDC_ARROW));
 
-	if(!params.borderless_fullscreen) {
+	if(params.script) {
+		SetWindowPos(game_state.win_ptr->hwnd, nullptr, 0, 0, params.script->size_x, params.script->size_y, SWP_NOZORDER | SWP_NOACTIVATE);
+		game_state.user_settings.master_volume = 0.0f;
+	} else if(!params.borderless_fullscreen) {
 
 		auto monitor_handle = MonitorFromWindow(game_state.win_ptr->hwnd, MONITOR_DEFAULTTOPRIMARY);
 		MONITORINFO mi;
@@ -554,7 +558,14 @@ void create_window(sys::state& game_state, creation_parameters const& params) {
 			DispatchMessageW(&msg);
 		} else {
 			// Run game code
+			auto const frame_start = std::chrono::steady_clock::now();
 			game_state.render();
+			if(params.script) {
+				glFinish();
+				auto const frame_time = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - frame_start);
+				if(!params.script->step(game_state, frame_time.count()))
+					close_window(game_state);
+			}
 			SwapBuffers(game_state.win_ptr->opengl_window_dc);
 		}
 	}
