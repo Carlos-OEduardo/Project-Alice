@@ -7,6 +7,7 @@
 #include "gui_graphics.hpp"
 #include "system_state.hpp"
 #include "text.hpp"
+#include "gui_effect_tooltips.hpp"
 
 namespace ui {
 
@@ -204,7 +205,7 @@ public:
 		}
 		if(auto k = state.world.rebel_type_get_demands_enforced_effect(type); k) {
 			text::add_line(state, contents, "alice_rf_demands_enforced_effect");
-			ui::effect_description(state, contents, k, trigger::to_generic(n), trigger::to_generic(state.local_player_nation), -1, uint32_t(state.current_date.value), uint32_t(n.index() ^ (reb.index() << 4)));
+			ui::possible_effect_description(state, contents, k, trigger::to_generic(n), trigger::to_generic(state.local_player_nation), -1, uint32_t(state.current_date.value), uint32_t(n.index() ^ (reb.index() << 4)));
 		}
 		auto prov = state.world.nation_get_capital(n);
 		if(auto k = state.world.rebel_type_get_siege_won_trigger(type); k) {
@@ -213,7 +214,7 @@ public:
 		}
 		if(auto k = state.world.rebel_type_get_siege_won_effect(type); k) {
 			text::add_line(state, contents, "alice_rf_siege_won_effect", text::variable_type::x, prov);
-			ui::effect_description(state, contents, k, trigger::to_generic(prov), trigger::to_generic(prov), trigger::to_generic(reb), uint32_t(state.current_date.value), uint32_t(reb.index() ^ (reb.index() << 4)));
+			ui::possible_effect_description(state, contents, k, trigger::to_generic(prov), trigger::to_generic(prov), trigger::to_generic(reb), uint32_t(state.current_date.value), uint32_t(reb.index() ^ (reb.index() << 4)));
 		}
 	}
 };
