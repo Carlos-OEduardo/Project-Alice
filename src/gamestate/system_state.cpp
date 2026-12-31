@@ -1219,7 +1219,7 @@ void state::render() { // called to render the frame may (and should) delay retu
 				}
 
 				if((settings_bits & message_response::log) && ui_state.msg_log_window) {
-					static_cast<ui::message_log_window*>(ui_state.msg_log_window)->messages.push_back(*c6);
+					static_cast<ui::message_log_window*>(ui_state.msg_log_window)->add_message(*this, *c6);
 				}
 				if(settings_bits & message_response::popup) {
 					if(c6->source == local_player_nation && (base_type == message_base_type::major_event || base_type == message_base_type::national_event || base_type == message_base_type::province_event)) {
@@ -2105,6 +2105,32 @@ void state::save_user_settings() const {
 
 	simple_fs::write_file(settings_location, NATIVE("user_settings.dat"), &buffer[0], uint32_t(ptr - buffer));
 }
+
+// The log used to leave out sieges, battles and much of what happens to the nation of the player. Message settings that the player never
+// changed are brought up to the present defaults; any other choice is left alone.
+static void upgrade_message_settings(user_settings_s& settings) {
+	user_settings_s const defaults{};
+
+	auto const never_changed = [](uint8_t const* loaded, uint8_t const* present) {
+		for(int32_t i = 0; i < int32_t(message_setting_type::count); ++i) {
+			// only the entries that are new to the log are set to a silent "log"
+			uint8_t const former = present[i] == message_response::log ? message_response::ignore : present[i];
+			if(loaded[i] != former)
+				return false;
+		}
+		return true;
+	};
+
+	if(never_changed(settings.self_message_settings, defaults.self_message_settings)
+		&& never_changed(settings.interesting_message_settings, defaults.interesting_message_settings)
+		&& never_changed(settings.other_message_settings, defaults.other_message_settings)) {
+
+		std::memcpy(settings.self_message_settings, defaults.self_message_settings, sizeof(defaults.self_message_settings));
+		std::memcpy(settings.interesting_message_settings, defaults.interesting_message_settings, sizeof(defaults.interesting_message_settings));
+		std::memcpy(settings.other_message_settings, defaults.other_message_settings, sizeof(defaults.other_message_settings));
+	}
+}
+
 void state::load_user_settings() {
 	auto settings_location = simple_fs::get_or_create_settings_directory();
 	auto settings_file = open_file(settings_location, NATIVE("user_settings.dat"));
@@ -2197,6 +2223,8 @@ void state::load_user_settings() {
 
 		if(!std::isfinite(user_settings.zoom_speed)) user_settings.zoom_speed = 15.0f;
 		user_settings.zoom_speed = std::clamp(user_settings.zoom_speed, 15.f, 25.f);
+
+		upgrade_message_settings(user_settings);
 	}
 
 	// find most recent autosave
