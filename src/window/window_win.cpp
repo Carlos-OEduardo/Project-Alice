@@ -570,6 +570,9 @@ void create_window(sys::state& game_state, creation_parameters const& params) {
 		}
 	}
 
+	if(!params.script) // the options that were changed in a window that was still open
+		game_state.save_user_settings();
+
 	game_state.win_ptr->text_services.end_text_services();
 }
 
