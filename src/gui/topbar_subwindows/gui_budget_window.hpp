@@ -86,11 +86,11 @@ inline std::string_view budget_line_name(budget_line line) {
 	case budget_line::tariffs_export:
 		return "alice_budget_tariffs_export";
 	case budget_line::army:
-		return "alice_budget_army_upkeep";
+		return "military_spendings_land";
 	case budget_line::navy:
-		return "alice_budget_navy_upkeep";
+		return "military_spendings_naval";
 	case budget_line::construction:
-		return "alice_budget_construction";
+		return "military_spendings_projects";
 	case budget_line::education:
 		return "education";
 	case budget_line::administration:
@@ -132,11 +132,11 @@ inline std::string_view budget_line_description(budget_line line) {
 	case budget_line::tariffs_export:
 		return "A tax on the goods that are sold to other countries. High tariffs keep more goods at home, but your producers sell less abroad.";
 	case budget_line::army:
-		return "Buys the supplies of the army. Below 100% the soldiers recover their organisation and their losses more slowly.";
+		return "Buys the supplies of your regiments. The lower it is, the slower they recover their organisation and replace their losses. The pay that leads POPs to become soldiers is the Military Spending slider.";
 	case budget_line::navy:
-		return "Buys the supplies of the navy. Below 100% the ships are repaired more slowly and recover less of their organisation.";
+		return "Buys the supplies of your ships. The lower it is, the slower they are repaired and the less organisation they recover.";
 	case budget_line::construction:
-		return "The part of the treasury that can be spent every day on what you are building: factories, railroads, forts, naval bases, regiments and ships. A low setting saves money but makes them slower.";
+		return "Pays for what you are building: regiments, ships, forts, railroads, naval bases and factories. It is the part of the treasury that can be spent on them every day: a low setting saves money but makes them slower.";
 	case budget_line::education:
 		return "The part of the treasury that goes to public schools every day. They raise the literacy of the POPs of your primary and accepted cultures. High spending also leads more POPs to become clergymen.";
 	case budget_line::administration:
@@ -144,7 +144,7 @@ inline std::string_view budget_line_description(budget_line line) {
 	case budget_line::social:
 		return "The part of the treasury that is paid every day as pensions and unemployment benefits. It depends on these two social reforms: without them nothing is spent.";
 	case budget_line::military:
-		return "The pay of soldiers and officers. High spending leads more POPs to become soldiers and officers, as in the original game. The supplies of the army and of the navy have their own sliders.";
+		return "The pay of your soldiers and officers. As in the original game, the higher it is, the more POPs become soldiers and officers.";
 	case budget_line::domestic_investment:
 		return "The part of the treasury that is given every day to capitalists and aristocrats. They live better and invest some of it in new factories and railroads, if you are civilized and your economic policy allows it.";
 	case budget_line::overseas:
@@ -154,9 +154,16 @@ inline std::string_view budget_line_description(budget_line line) {
 	}
 }
 
-// name of a line; some of the texts already end with a colon
+// name of a line; some of the texts already end with a colon, and those of the original game can have colours
 inline std::string budget_line_title(sys::state& state, budget_line line) {
-	auto result = text::produce_simple_string(state, budget_line_name(line));
+	auto const source = text::produce_simple_string(state, budget_line_name(line));
+	std::string result;
+	for(size_t i = 0; i < source.size(); ++i) {
+		if(source[i] == '\xC2' && i + 1 < source.size() && source[i + 1] == '\xA7')
+			i += 2;
+		else
+			result += source[i];
+	}
 	while(!result.empty() && (result.back() == ':' || result.back() == ' '))
 		result.pop_back();
 	return result;
@@ -169,6 +176,14 @@ inline void describe_budget_line(sys::state& state, text::columnar_layout& conte
 	auto box = text::open_layout_box(contents, 0);
 	text::add_unparsed_text_to_layout_box(state, contents, box, budget_line_description(line));
 	text::close_layout_box(contents, box);
+
+	if(line == budget_line::military) {
+		// the conditions of the POPs take this setting for the full pay
+		auto const full_effect = int32_t(100.0f / std::max(state.defines.alice_military_spending_trigger_div, 1.0f));
+		auto more = text::open_layout_box(contents, 0);
+		text::add_unparsed_text_to_layout_box(state, contents, more, (full_effect < 100 ? "This effect is complete at " + std::to_string(full_effect) + "%: above it they only earn more. " : std::string()) + "At 50% they get a quarter of the full pay.");
+		text::close_layout_box(contents, more);
+	}
 }
 
 // the setting that the slider of a line changes
