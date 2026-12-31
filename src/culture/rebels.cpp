@@ -5,6 +5,7 @@
 #include "effects.hpp"
 #include "demographics.hpp"
 #include "gui_event.hpp"
+#include "gui_effect_tooltips.hpp"
 #include "politics.hpp"
 #include "province_templates.hpp"
 #include "prng.hpp"
@@ -1377,7 +1378,8 @@ void execute_rebel_victories(sys::state& state) {
 					}
 					if(auto k = state.world.rebel_type_get_demands_enforced_effect(type); k) {
 						text::add_line(state, contents, "msg_rebels_win_6");
-						ui::effect_description(state, contents, k, trigger::to_generic(within), trigger::to_generic(within), -1, uint32_t(when.value), uint32_t(within.index() ^ (i << 4)));
+						if(!ui::past_effect_description(state, contents, k, trigger::to_generic(within), trigger::to_generic(within), -1, uint32_t(when.value), uint32_t(within.index() ^ (i << 4))))
+							text::add_line(state, contents, "no_effect");
 					}
 				},
 				"msg_rebels_win_title",
