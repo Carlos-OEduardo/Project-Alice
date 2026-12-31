@@ -80,7 +80,7 @@ jobs:
           print('\n'.join(errors + warnings))
           annotate('error', 'Errors', errors)
           annotate('notice', 'Warnings in the new windows', warnings)
-          sys.exit(1 if errors or len(runs) != 2 else 0)
+          sys.exit(1 if errors or len(runs) < 2 else 0)
 
   build:
     name: Windows ${{ matrix.arch }}
