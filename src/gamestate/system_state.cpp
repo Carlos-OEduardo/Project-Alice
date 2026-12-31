@@ -229,6 +229,7 @@ void create_in_game_windows(sys::state& state) {
 		state.ui_state.msg_window = new_elm.get();
 		state.ui_state.root->add_child_to_front(std::move(new_elm));
 	}
+	ui::create_message_type_window(state);
 	{
 		auto new_elm = ui::make_element_by_type<ui::leader_selection_window>(state, "alice_leader_selection_panel");
 		state.ui_state.change_leader_window = new_elm.get();
@@ -968,6 +969,77 @@ GLuint request_query(std::vector<GLuint>& ids, std::vector<bool>& free_ids) {
 	return ids[first_free_index];
 }
 
+// The results of battles also go to the message log, in the words that the original game has for them.
+static void battle_result_line(sys::state& state, text::layout_base& contents, std::string_view key, dcon::province_id location, bool won) {
+	auto const battle = text::produce_simple_string(state, "battle_of") + " " + text::produce_simple_string(state, state.world.province_get_name(location));
+	auto const result = text::produce_simple_string(state, won ? "result_won" : "result_loss");
+	text::add_line(state, contents, key, text::variable_type::result, std::string_view(result), text::variable_type::name, std::string_view(battle));
+}
+
+static notification::message land_battle_message(sys::state& state, military::land_battle_report const& report) {
+	bool const we_attacked = report.attacker_won == report.player_on_winning_side;
+	auto const enemy = we_attacked ? report.defending_nation : report.attacking_nation;
+	return notification::message{
+		[report, we_attacked, enemy](sys::state& state, text::layout_base& contents) {
+			auto const men = [&](float amount) {
+				return text::pretty_integer{ int64_t(amount * state.defines.pop_size_per_regiment) };
+			};
+			float const attackers = report.attacker_infantry + report.attacker_cavalry + report.attacker_support;
+			float const defenders = report.defender_infantry + report.defender_cavalry + report.defender_support;
+			float const attacker_losses = std::min(attackers, report.attacker_infantry_losses + report.attacker_cavalry_losses + report.attacker_support_losses);
+			float const defender_losses = std::min(defenders, report.defender_infantry_losses + report.defender_cavalry_losses + report.defender_support_losses);
+
+			battle_result_line(state, contents, "landbattleover_log", report.location, report.player_on_winning_side);
+			text::add_line(state, contents, "landbattleover_4",
+				text::variable_type::usloss, men(we_attacked ? attacker_losses : defender_losses),
+				text::variable_type::usnum, men(we_attacked ? attackers : defenders));
+
+			auto box = text::open_layout_box(contents);
+			if(enemy)
+				text::add_to_layout_box(state, contents, box, enemy);
+			else
+				text::add_to_layout_box(state, contents, box, text::produce_simple_string(state, "politics_rebels"));
+			text::add_space_to_layout_box(state, contents, box);
+			auto const their_result = text::produce_simple_string(state, report.player_on_winning_side ? "result_loss" : "result_won");
+			text::substitution_map sub{};
+			text::add_to_substitution_map(sub, text::variable_type::otherresult, std::string_view(their_result));
+			text::add_to_substitution_map(sub, text::variable_type::theirnum, men(we_attacked ? defenders : attackers));
+			text::add_to_substitution_map(sub, text::variable_type::theirlost, men(we_attacked ? defender_losses : attacker_losses));
+			text::localised_format_box(state, contents, box, "landbattleover_6", sub);
+			text::close_layout_box(contents, box);
+		},
+		"landbattleover_setup", state.local_player_nation, enemy, dcon::nation_id{}, message_base_type::land_battle_over, report.location
+	};
+}
+
+static notification::message naval_battle_message(sys::state& state, military::naval_battle_report const& report) {
+	bool const we_attacked = report.attacker_won == report.player_on_winning_side;
+	auto const enemy = we_attacked ? report.defending_nation : report.attacking_nation;
+	return notification::message{
+		[report, we_attacked, enemy](sys::state& state, text::layout_base& contents) {
+			int32_t const attacker_losses = report.attacker_big_losses + report.attacker_small_losses + report.attacker_transport_losses;
+			int32_t const defender_losses = report.defender_big_losses + report.defender_small_losses + report.defender_transport_losses;
+
+			battle_result_line(state, contents, "navalbattleover_log", report.location, report.player_on_winning_side);
+
+			auto box = text::open_layout_box(contents);
+			if(enemy)
+				text::add_to_layout_box(state, contents, box, enemy);
+			else
+				text::add_to_layout_box(state, contents, box, text::produce_simple_string(state, "politics_rebels"));
+			text::add_space_to_layout_box(state, contents, box);
+			auto const their_result = text::produce_simple_string(state, report.player_on_winning_side ? "combat_flee" : "combat_triumph");
+			text::substitution_map sub{};
+			text::add_to_substitution_map(sub, text::variable_type::otherresult, std::string_view(their_result));
+			text::add_to_substitution_map(sub, text::variable_type::ships, int64_t(we_attacked ? attacker_losses : defender_losses));
+			text::add_to_substitution_map(sub, text::variable_type::theirship, int64_t(we_attacked ? defender_losses : attacker_losses));
+			text::localised_format_box(state, contents, box, "navalbattleover_6", sub);
+			text::close_layout_box(contents, box);
+		},
+		"navalbattleover_setup", state.local_player_nation, enemy, dcon::nation_id{}, message_base_type::naval_battle_over, report.location
+	};
+}
+
 void state::render() { // called to render the frame may (and should) delay returning until the frame is rendered, including
 	// waiting for vsync
 	/*if(!render_semaphore.try_acquire()) {
@@ -1143,16 +1215,14 @@ void state::render() { // called to render the frame may (and should) delay retu
 			{
 				auto* lr = land_battle_reports.front();
 				while(lr) {
-					if(local_player_nation) {
-						if(lr->player_on_winning_side == true && (!lr->attacking_nation || !lr->defending_nation)) {
-							if(user_settings.notify_rebels_defeat) {
-								ui::land_combat_end_popup::make_new_report(*this, *lr);
-							} else {
-								//do not pester user with defeat of rebels
-							}
-						} else {
+					//do not pester user with defeat of rebels
+					bool const defeat_of_rebels = lr->player_on_winning_side && (!lr->attacking_nation || !lr->defending_nation);
+					if(local_player_nation && (!defeat_of_rebels || user_settings.notify_rebels_defeat)) {
+						auto const response = user_settings.self_message_settings[int32_t(message_setting_type::land_battle_over)];
+						if((response & message_response::log) != 0 && ui_state.msg_log_window)
+							static_cast<ui::message_log_window*>(ui_state.msg_log_window)->add_message(*this, land_battle_message(*this, *lr));
+						if((response & (message_response::popup | message_response::pause)) != 0)
 							ui::land_combat_end_popup::make_new_report(*this, *lr);
-						}
 					}
 					land_battle_reports.pop();
 					lr = land_battle_reports.front();
@@ -1162,7 +1232,11 @@ void state::render() { // called to render the frame may (and should) delay retu
 			{
 				auto* lr = naval_battle_reports.front();
 				while(lr) {
-					ui::naval_combat_end_popup::make_new_report(*this, *lr);
+					auto const response = user_settings.self_message_settings[int32_t(message_setting_type::naval_battle_over)];
+					if((response & message_response::log) != 0 && ui_state.msg_log_window)
+						static_cast<ui::message_log_window*>(ui_state.msg_log_window)->add_message(*this, naval_battle_message(*this, *lr));
+					if((response & (message_response::popup | message_response::pause)) != 0)
+						ui::naval_combat_end_popup::make_new_report(*this, *lr);
 					naval_battle_reports.pop();
 					lr = naval_battle_reports.front();
 				}
@@ -1236,7 +1310,7 @@ void state::render() { // called to render the frame may (and should) delay retu
 
 
 				// Sound effects(tm)
-				if(settings_bits != 0 && local_player_nation && (c6->source == local_player_nation || c6->target == local_player_nation)) {
+				if((settings_bits & message_response::sound) != 0 && local_player_nation && (c6->source == local_player_nation || c6->target == local_player_nation)) {
 					switch(base_type) {
 					case message_base_type::war:
 						sound::play_effect(*this, sound::get_declaration_of_war_sound(*this), user_settings.effects_volume * user_settings.master_volume);
@@ -2043,6 +2117,11 @@ dcon::effect_key state::commit_effect_data(std::vector<uint16_t> data) {
 	}
 }
 
+// Older versions leave a zero in the place of the messages that they do not know. The choice of the player to ignore one of these
+// messages is kept as another number, so that the two can be told apart.
+constexpr static uint8_t stored_ignore = 0x10;
+constexpr static message_setting_type new_message_settings[] = { message_setting_type::land_battle_over, message_setting_type::naval_battle_over };
+
 void state::save_user_settings() const {
 	auto settings_location = simple_fs::get_or_create_settings_directory();
 
@@ -2073,6 +2152,10 @@ void state::save_user_settings() const {
 	US_SAVE(UNUSED_BOOL);
 	constexpr size_t upper_half_count = 128 - 98;
 	std::memcpy(ptr, &user_settings.self_message_settings[98], upper_half_count);
+	for(auto type : new_message_settings) {
+		if(user_settings.self_message_settings[int32_t(type)] == message_response::ignore)
+			ptr[int32_t(type) - 98] = char(stored_ignore);
+	}
 	ptr += upper_half_count;
 	std::memcpy(ptr, &user_settings.interesting_message_settings[98], upper_half_count);
 	ptr += upper_half_count;
@@ -2106,28 +2189,52 @@ void state::save_user_settings() const {
 	simple_fs::write_file(settings_location, NATIVE("user_settings.dat"), &buffer[0], uint32_t(ptr - buffer));
 }
 
-// The log used to leave out sieges, battles and much of what happens to the nation of the player. Message settings that the player never
-// changed are brought up to the present defaults; any other choice is left alone.
+// Brings the message settings of an older version up to date. The log used to leave out sieges, battles and much of what happens to the
+// nation of the player, and the game went on while an event waited for an answer. Settings that the player never changed become the
+// present defaults; the other choices of a player who did change some are left alone.
 static void upgrade_message_settings(user_settings_s& settings) {
-	user_settings_s const defaults{};
+	bool from_older_version = true;
+	for(auto type : new_message_settings) {
+		auto& setting = settings.self_message_settings[int32_t(type)];
+		if(setting != 0)
+			from_older_version = false;
+		if(setting == stored_ignore)
+			setting = message_response::ignore;
+	}
+	if(!from_older_version)
+		return;
 
-	auto const never_changed = [](uint8_t const* loaded, uint8_t const* present) {
+	constexpr message_setting_type events[] = { message_setting_type::province_event, message_setting_type::national_event, message_setting_type::major_event };
+
+	user_settings_s const present{};
+	user_settings_s former{};
+	for(uint8_t* list : { former.self_message_settings, former.interesting_message_settings, former.other_message_settings }) {
 		for(int32_t i = 0; i < int32_t(message_setting_type::count); ++i) {
-			// only the entries that are new to the log are set to a silent "log"
-			uint8_t const former = present[i] == message_response::log ? message_response::ignore : present[i];
-			if(loaded[i] != former)
-				return false;
+			if(list[i] == message_response::log) // only what is new to the log is kept there without a sound
+				list[i] = message_response::ignore;
 		}
-		return true;
-	};
+	}
+	for(auto type : events)
+		former.self_message_settings[int32_t(type)] = message_response::standard_log;
+	for(auto type : new_message_settings)
+		former.self_message_settings[int32_t(type)] = 0;
 
-	if(never_changed(settings.self_message_settings, defaults.self_message_settings)
-		&& never_changed(settings.interesting_message_settings, defaults.interesting_message_settings)
-		&& never_changed(settings.other_message_settings, defaults.other_message_settings)) {
+	constexpr size_t list_size = sizeof(former.self_message_settings);
+	if(std::memcmp(settings.self_message_settings, former.self_message_settings, list_size) == 0
+		&& std::memcmp(settings.interesting_message_settings, former.interesting_message_settings, list_size) == 0
+		&& std::memcmp(settings.other_message_settings, former.other_message_settings, list_size) == 0) {
 
-		std::memcpy(settings.self_message_settings, defaults.self_message_settings, sizeof(defaults.self_message_settings));
-		std::memcpy(settings.interesting_message_settings, defaults.interesting_message_settings, sizeof(defaults.interesting_message_settings));
-		std::memcpy(settings.other_message_settings, defaults.other_message_settings, sizeof(defaults.other_message_settings));
+		std::memcpy(settings.self_message_settings, present.self_message_settings, list_size);
+		std::memcpy(settings.interesting_message_settings, present.interesting_message_settings, list_size);
+		std::memcpy(settings.other_message_settings, present.other_message_settings, list_size);
+	} else {
+		for(auto type : new_message_settings)
+			settings.self_message_settings[int32_t(type)] = present.self_message_settings[int32_t(type)];
+		for(auto type : events) {
+			auto& setting = settings.self_message_settings[int32_t(type)];
+			if(setting == message_response::standard_log)
+				setting = present.self_message_settings[int32_t(type)];
+		}
 	}
 }
 
@@ -5415,11 +5522,13 @@ void state::game_loop() {
 		750,		// speed 2 -- 0.75 seconds
 		250, 	// speed 3 -- 0.25 seconds
 		125,		// speed 4 -- 0.125 seconds
+		75,		// speed 5 -- 0.075 seconds; it used to run as fast as the computer could, as the speeds above it still do
 	};
 	game_speed[1] = int32_t(defines.alice_speed_1);
 	game_speed[2] = int32_t(defines.alice_speed_2);
 	game_speed[3] = int32_t(defines.alice_speed_3);
 	game_speed[4] = int32_t(defines.alice_speed_4);	
+	game_speed[5] = std::min(game_speed[5], game_speed[4]);
 
 	while(quit_signaled.load(std::memory_order::acquire) == false) {
 
@@ -5444,7 +5553,7 @@ void state::game_loop() {
 			} else {
 				auto entry_time = std::chrono::steady_clock::now();
 				auto ms_count = std::chrono::duration_cast<std::chrono::milliseconds>(entry_time - last_update).count();
-				if(speed >= 5 || ms_count >= game_speed[speed]) { /*enough time has passed*/
+				if(speed > 5 || ms_count >= game_speed[speed]) { /*enough time has passed*/
 					last_update = entry_time;
 					if(network_mode == sys::network_mode_type::host) {
 						command::advance_tick(*this, local_player_nation);

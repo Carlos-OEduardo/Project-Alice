@@ -88,9 +88,9 @@ struct user_settings_s {
 		message_response::standard_log,//rr_complete = 21,
 		message_response::standard_log,//fort_complete = 22,
 		message_response::standard_log,//naval_base_complete = 23,
-		message_response::standard_log,//province_event = 24,
-		message_response::standard_log,//national_event = 25,
-		message_response::standard_log,//major_event = 26,
+		message_response::standard_pause,//province_event = 24,
+		message_response::standard_pause,//national_event = 25,
+		message_response::standard_pause,//major_event = 26,
 		message_response::standard_popup,//invention = 27,
 		message_response::standard_popup,//tech = 28,
 		message_response::standard_log,//leader_dies = 29,
@@ -169,6 +169,8 @@ struct user_settings_s {
 		message_response::standard_log,//chat_message = 102,
 		message_response::log,//embargo_by_nation = 103,
 		message_response::log,//embargo_on_nation = 104,
+		message_response::log | message_response::popup,//land_battle_over = 105,
+		message_response::log | message_response::popup,//naval_battle_over = 106,
 	};
 	uint8_t interesting_message_settings[int32_t(sys::message_setting_type::count)] = {
 		message_response::standard_log,//revolt = 0,
