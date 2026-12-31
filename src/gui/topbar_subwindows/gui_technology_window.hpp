@@ -8,6 +8,8 @@ namespace ui {
 
 void invention_description(sys::state& state, text::layout_base& contents, dcon::invention_id inv_id, int32_t indent) noexcept;
 void technology_description(sys::state& state, text::layout_base& contents, dcon::technology_id tech_id) noexcept;
+// in a tooltip the inventions are set apart from the effects of the technology and from each other
+void technology_description(sys::state& state, text::layout_base& contents, dcon::technology_id tech_id, bool in_tooltip) noexcept;
 
 class technology_folder_tab_sub_button : public checkbox_button {
 public:
@@ -232,14 +234,18 @@ public:
 			text::add_to_layout_box(state, contents, box, text::produce_simple_string(state, name), text::text_color::yellow);
 			text::close_layout_box(contents, box);
 		}
-		if(auto desc = fat_id.get_desc(); state.key_is_localized(desc)) {
+		// most technologies only have their own name for a description
+		if(auto desc = fat_id.get_desc(); state.key_is_localized(desc)
+				&& text::produce_simple_string(state, desc) != text::produce_simple_string(state, fat_id.get_name())) {
 			auto box = text::open_layout_box(contents, 0);
 			text::add_to_layout_box(state, contents, box, desc);
 			text::close_layout_box(contents, box);
 		}
-		technology_description(state, contents, content);
+		technology_description(state, contents, content, true);
 		{
 			auto box = text::open_layout_box(contents, 0);
+			text::add_to_layout_box(state, contents, box, std::string_view{ "--------------" });
+			text::add_line_break_to_layout_box(state, contents, box);
 			text::localised_format_box(state, contents, box, "tech_queue_explain");
 			text::close_layout_box(contents, box);
 		}
@@ -350,14 +356,7 @@ public:
 			text::add_to_layout_box(state, contents, box, text::produce_simple_string(state, name), text::text_color::yellow);
 			text::close_layout_box(contents, box);
 		}
-		if(auto desc = state.world.invention_get_name(content); desc) {
-			auto box = text::open_layout_box(contents, 0);
-			text::add_to_layout_box(state, contents, box, desc);
-			text::close_layout_box(contents, box);
-		}
-		text::add_line_break_to_layout(state, contents);
 		invention_description(state, contents, content, 0);
-		text::add_line_break_to_layout(state, contents);
 	}
 };
 

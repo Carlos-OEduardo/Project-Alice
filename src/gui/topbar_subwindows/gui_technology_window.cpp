@@ -18,7 +18,7 @@ void invention_description(sys::state& state, text::layout_base& contents, dcon:
 	for(auto t = economy::province_building_type::railroad; t != economy::province_building_type::last; t = economy::province_building_type(uint8_t(t) + 1)) {
 		auto increase_building = iid.get_increase_building(t);
 		if(increase_building) {
-			auto box = text::open_layout_box(contents, 0);
+			auto box = text::open_layout_box(contents, indent);
 			text::add_to_layout_box(state, contents, box, text::produce_simple_string(state, economy::province_building_type_get_name(t)), text::text_color::white);
 			text::add_space_to_layout_box(state, contents, box);
 			text::add_to_layout_box(state, contents, box, text::produce_simple_string(state, "tech_max_level"), text::text_color::white);
@@ -46,7 +46,7 @@ void invention_description(sys::state& state, text::layout_base& contents, dcon:
 
 	}
 	if(iid.get_plurality() != 0) {
-		auto box = text::open_layout_box(contents, 15);
+		auto box = text::open_layout_box(contents, indent);
 		text::localised_format_box(state, contents, box, "tech_plurality");
 		text::add_to_layout_box(state, contents, box, std::string_view{": "});
 		if(iid.get_plurality() < 0) {
@@ -399,6 +399,10 @@ void invention_description(sys::state& state, text::layout_base& contents, dcon:
 }
 
 void technology_description(sys::state& state, text::layout_base& contents, dcon::technology_id tech_id) noexcept {
+	technology_description(state, contents, tech_id, false);
+}
+
+void technology_description(sys::state& state, text::layout_base& contents, dcon::technology_id tech_id, bool in_tooltip) noexcept {
 	auto tech_fat_id = dcon::fatten(state.world, tech_id);
 	auto mod_id = tech_fat_id.get_modifier().id;
 	if(bool(mod_id))
@@ -722,14 +726,21 @@ void technology_description(sys::state& state, text::layout_base& contents, dcon
 		if(activable_by_this_tech) {
 			if(!an_invention) {
 				auto box = text::open_layout_box(contents);
+				if(in_tooltip)
+					text::add_to_layout_box(state, contents, box, std::string_view{ "--------------" });
 				text::add_line_break_to_layout_box(state, contents, box);
 				text::localised_format_box(state, contents, box, "be_invent");
 				text::close_layout_box(contents, box);
 
 				an_invention = true;
 			}
+			if(in_tooltip) { // some room above each invention
+				auto space = text::open_layout_box(contents);
+				space.y_size = 6;
+				text::close_layout_box(contents, space);
+			}
 			auto box = text::open_layout_box(contents);
-			text::add_to_layout_box(state, contents, box, state.world.invention_get_name(id), text::text_color::yellow);
+			text::add_to_layout_box(state, contents, box, state.world.invention_get_name(id), in_tooltip ? text::text_color::light_grey : text::text_color::yellow);
 			text::close_layout_box(contents, box);
 			invention_description(state, contents, id, 15);
 		}
