@@ -4082,8 +4082,9 @@ void take_decision(sys::state& state, dcon::nation_id source, dcon::decision_id 
 			text::add_line(state, contents, "msg_decision_1", text::variable_type::x, source, text::variable_type::y, state.world.decision_get_name(d));
 			if(auto e = state.world.decision_get_effect(d); e) {
 				text::add_line(state, contents, "msg_decision_2");
-				ui::effect_description(state, contents, e, trigger::to_generic(source), trigger::to_generic(source), 0, uint32_t(when.value),
-					uint32_t(source.index() << 4 ^ d.index()));
+				if(!ui::past_effect_description(state, contents, e, trigger::to_generic(source), trigger::to_generic(source), 0, uint32_t(when.value),
+					uint32_t(source.index() << 4 ^ d.index())))
+					text::add_line(state, contents, "no_effect");
 			}
 		},
 		"msg_decision_title",
