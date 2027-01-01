@@ -101,6 +101,10 @@ float calculate_factory_refit_money_cost(sys::state& state, dcon::nation_id n, d
 float estimate_construction_spending_from_budget(sys::state& state, dcon::nation_id n, float current_budget);
 float estimate_construction_spending(sys::state& state, dcon::nation_id n);
 
+// daily cost of everything that is being built, if all the goods that the projects need are bought
+float full_construction_spending(sys::state& state, dcon::nation_id n);
+void scale_construction_demand(sys::state& state, dcon::nation_id n, float scale);
+
 // Check rules for factories in colonies
 bool is_colony(sys::state& state, dcon::province_id p);
 bool is_colony(sys::state& state, dcon::state_instance_id s);

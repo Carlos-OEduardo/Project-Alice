@@ -68,7 +68,7 @@ float estimate_spendings_administration_capital(sys::state& state, dcon::nation_
 		return 0.f;
 	}
 
-	auto total_budget = std::max(0.f, state.world.nation_get_stockpiles(n, economy::money));
+	auto total_budget = full_service_cost(state, n);
 	auto admin_budget = total_budget * budget_priority;
 	return admin_budget;
 }
@@ -79,7 +79,7 @@ float estimate_spendings_administration(sys::state& state, dcon::nation_id n, fl
 		return 0.f;
 	}
 
-	auto total_budget = std::max(0.f, state.world.nation_get_stockpiles(n, economy::money));
+	auto total_budget = full_service_cost(state, n);
 	auto admin_budget = total_budget * budget_priority;
 	return admin_budget;
 }

@@ -235,6 +235,44 @@ float estimate_subject_payments_received(sys::state& state, dcon::nation_id o);
 
 float estimate_daily_income(sys::state& state, dcon::nation_id n);
 
+// ### Budget of a country that is played by a person ###
+//
+// The computer spends shares of its whole treasury every day. For a player the treasury works as in the original game: what is
+// not spent stays in it, and the expenses do not grow with it.
+// - Administration, education, social spending and domestic investment: at 100% each of them costs player_service_share of the
+//   income of one day.
+// - Armed forces, provinces overseas and projects: the goods that they need. Only the goods that arrive are paid.
+// - Soldiers and officers: their pay.
+// If there is not enough money, the administration is paid first, then the armed forces, and the rest shares what is left.
+
+inline constexpr float player_service_share = 1.0f / 3.0f;
+
+// the part of each group of expenses that can be paid, from 0 to 1
+struct budget_levels {
+	float administration = 1.0f;
+	float forces = 1.0f; // supplies of the army and the navy, pay of the soldiers and goods for the provinces overseas
+	float others = 1.0f;
+};
+budget_levels share_money(float money, float administration, float forces, float others);
+
+// true when the sliders of the country already have the meaning that is described above
+bool uses_player_budget(sys::state const& state, dcon::nation_id n);
+// gives this meaning to the sliders of a country that was led by the computer, without changing its expenses more than needed
+void adopt_player_budget(sys::state& state, dcon::nation_id n);
+// taxes, tariffs, gold and payments between countries
+float daily_income_of_player(sys::state& state, dcon::nation_id n);
+// cost of the administration, of the schools, of the social spending or of the domestic investment with the slider at 100%
+float full_service_cost(sys::state& state, dcon::nation_id n);
+
+// ### Supplies of the armed forces ###
+
+// Paid troops and ships get this part of their supplies even if the goods that they need cannot be bought anywhere: in the first
+// years of the game the world makes almost no weapons, and the losses would never be replaced
+inline constexpr float supplies_without_goods = 0.5f;
+inline float military_supplies(float paid, float goods) {
+	return paid * (supplies_without_goods + (1.0f - supplies_without_goods) * goods);
+}
+
 struct construction_status {
 	float progress = 0.0f; // in range [0,1)
 	bool is_under_construction = false;

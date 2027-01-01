@@ -1298,6 +1298,77 @@ spending_cost full_spending_cost(sys::state& state, dcon::nation_id n, float bas
 	return costs;
 }
 
+budget_levels share_money(float money, float administration, float forces, float others) {
+	auto const pay = [&](float cost) {
+		if(cost <= money) {
+			money -= cost;
+			return 1.0f;
+		}
+		auto const level = std::max(0.0f, money) / cost;
+		money = 0.0f;
+		return level;
+	};
+	budget_levels result;
+	result.administration = pay(administration);
+	result.forces = pay(forces);
+	result.others = pay(others);
+	return result;
+}
+
+// The maximum military costs are saved with the game, but nothing reads them: a negative value marks the countries in which the
+// sliders have the meaning of the budget of a player.
+bool uses_player_budget(sys::state const& state, dcon::nation_id n) {
+	return state.world.nation_get_is_player_controlled(n) && state.world.nation_get_maximum_military_costs(n) < 0.0f;
+}
+
+float tariffs_of_last_day(sys::state& state, dcon::nation_id n) {
+	float total = 0.0f;
+	state.world.nation_for_each_state_ownership(n, [&](auto soid) {
+		auto const local_state = state.world.state_ownership_get_state(soid);
+		auto const capital = state.world.state_instance_get_capital(local_state);
+		if(state.world.province_get_nation_from_province_control(capital) == n)
+			total += state.world.market_get_tariff_collected(state.world.state_instance_get_market_from_local_market(local_state));
+	});
+	return total;
+}
+
+void adopt_player_budget(sys::state& state, dcon::nation_id n) {
+	if(!state.world.nation_get_is_player_controlled(n) || uses_player_budget(state, n))
+		return;
+
+	// a share of the treasury, which the computer spends completely every day, becomes a share of the cost of a service
+	auto const translated = [](int32_t setting) {
+		return int8_t(std::clamp(int32_t(float(setting) / player_service_share + 0.5f), 0, 100));
+	};
+	state.world.nation_set_administrative_spending(n, translated(int32_t(state.world.nation_get_administrative_spending(n))));
+	state.world.nation_set_education_spending(n, translated(int32_t(state.world.nation_get_education_spending(n))));
+	state.world.nation_set_social_spending(n, translated(int32_t(state.world.nation_get_social_spending(n))));
+	state.world.nation_set_domestic_investment_spending(n, translated(int32_t(state.world.nation_get_domestic_investment_spending(n))));
+	// as in the original game, the maintenance of the provinces overseas is always paid
+	state.world.nation_set_overseas_spending(n, int8_t(100));
+
+	state.world.nation_set_maximum_military_costs(n, -1.0f);
+	state.world.nation_set_effective_construction_spending(n, 1.0f);
+	bound_budget_settings(state, n);
+
+	// games that were saved by older versions do not keep the tariffs of the last day
+	auto const capital_state = state.world.province_get_state_membership(state.world.nation_get_capital(n));
+	auto const capital_market = state.world.state_instance_get_market_from_local_market(capital_state);
+	if(capital_market && tariffs_of_last_day(state, n) <= 0.0f)
+		state.world.market_set_tariff_collected(capital_market, estimate_tariff_import_income(state, n) + estimate_tariff_export_income(state, n));
+}
+
+float daily_income_of_player(sys::state& state, dcon::nation_id n) {
+	return std::max(0.0f, estimate_daily_income(state, n) + tariffs_of_last_day(state, n)
+		+ estimate_gold_income(state, n) + estimate_diplomatic_balance(state, n));
+}
+
+float full_service_cost(sys::state& state, dcon::nation_id n) {
+	return uses_player_budget(state, n)
+		? daily_income_of_player(state, n) * player_service_share
+		: std::max(0.0f, state.world.nation_get_stockpiles(n, economy::money));
+}
+
 float estimate_stockpile_filling_spending(sys::state& state, dcon::nation_id n) {
 	float total = 0.0f;
 	uint32_t total_commodities = state.world.commodity_size();
@@ -1383,7 +1454,7 @@ void update_private_consumption(sys::state& state, dcon::nation_id n, float priv
 	});
 }
 
-void update_national_consumption(sys::state& state, dcon::nation_id n, float spending_scale, float base_budget) {
+void update_national_consumption(sys::state& state, dcon::nation_id n, float forces_scale, float stockpile_scale, float construction_scale) {
 	uint32_t total_commodities = state.world.commodity_size();
 	float l_spending = float(state.world.nation_get_land_spending(n)) / 100.0f;
 	float n_spending = float(state.world.nation_get_naval_spending(n)) / 100.0f;
@@ -1405,7 +1476,7 @@ void update_national_consumption(sys::state& state, dcon::nation_id n, float spe
 				cid,
 				state.world.market_get_army_demand(market, cid)
 				* l_spending
-				* spending_scale
+				* forces_scale
 				* sat_coefficient
 			);
 			register_demand(
@@ -1414,7 +1485,7 @@ void update_national_consumption(sys::state& state, dcon::nation_id n, float spe
 				cid,
 				state.world.market_get_navy_demand(market, cid)
 				* n_spending
-				* spending_scale
+				* forces_scale
 				* sat_coefficient
 			);
 		}
@@ -1425,7 +1496,7 @@ void update_national_consumption(sys::state& state, dcon::nation_id n, float spe
 				market,
 				cid,
 				state.world.market_get_construction_demand(market, cid)
-				* spending_scale
+				* construction_scale
 			);
 		}
 	});
@@ -1446,7 +1517,7 @@ void update_national_consumption(sys::state& state, dcon::nation_id n, float spe
 				market,
 				cid,
 				difference
-				* spending_scale
+				* stockpile_scale
 				* sat_coefficient
 			);
 		}
@@ -1465,13 +1536,88 @@ void update_national_consumption(sys::state& state, dcon::nation_id n, float spe
 					market,
 					cid,
 					overseas_factor
-					* spending_scale
+					* forces_scale
 					* o_spending
 					* sat_coefficient
 				);
 			}
 		}
 	}
+}
+
+// Pays the expenses of one day of a country that is played by a person. The goods are paid as if the market could deliver the same
+// part of them as on the last day; the difference is settled as soon as it is known how many of them have arrived.
+void pay_expenses_of_player(sys::state& state, dcon::nation_id n, float& reserved_for_goods, float& reserved_for_projects) {
+	adopt_player_budget(state, n);
+
+	auto const share = [](int32_t setting) {
+		return float(setting) / 100.0f;
+	};
+
+	// what the sliders ask for
+	auto const service = full_service_cost(state, n);
+	auto const administration = full_spendings_administration(state, n, service);
+
+	auto const goods_of_forces =
+		estimate_land_spending(state, n) * share(state.world.nation_get_land_spending(n))
+		+ estimate_naval_spending(state, n) * share(state.world.nation_get_naval_spending(n))
+		+ estimate_overseas_penalty_spending(state, n) * share(state.world.nation_get_overseas_spending(n));
+	auto const military_share = share(state.world.nation_get_military_spending(n));
+	auto const forces = goods_of_forces
+		+ estimate_pop_payouts_by_income_type(state, n, culture::income_type::military) * military_share * military_share;
+
+	auto const stockpile = estimate_stockpile_filling_spending(state, n);
+	float projects = 0.0f;
+	state.world.nation_for_each_state_ownership(n, [&](auto soid) {
+		auto const market = state.world.state_instance_get_market_from_local_market(state.world.state_ownership_get_state(soid));
+		for(uint32_t i = 1; i < state.world.commodity_size(); ++i) {
+			dcon::commodity_id cid{ dcon::commodity_id::value_base_t(i) };
+			projects +=
+				state.world.market_get_construction_demand(market, cid)
+				* price(state, market, cid)
+				* state.world.market_get_demand_satisfaction(market, cid);
+		}
+	});
+	auto others = stockpile + projects + service * share(state.world.nation_get_education_spending(n));
+	if(std::max(0.0f, state.world.nation_get_modifier_values(n, sys::national_mod_offsets::pension_level))
+		+ std::max(0.0f, state.world.nation_get_modifier_values(n, sys::national_mod_offsets::unemployment_benefit)) > 0.0f) {
+		others += service * share(state.world.nation_get_social_spending(n));
+	}
+	if(state.world.nation_get_demographics(n, demographics::to_key(state, state.culture_definitions.capitalists))
+		+ state.world.nation_get_demographics(n, demographics::to_key(state, state.culture_definitions.aristocrat)) > 0.0f) {
+		others += service * share(state.world.nation_get_domestic_investment_spending(n));
+	}
+
+	// what can be paid
+	auto const money_at_hand = std::max(0.0f, state.world.nation_get_stockpiles(n, economy::money));
+	auto const debt = state.world.nation_get_local_loan(n);
+	auto const credit = can_take_loans(state, n) ? std::max(0.0f, max_loan(state, n) - debt) : 0.0f;
+	auto const levels = share_money(money_at_hand + credit, administration, forces, others);
+	auto const spent = administration * levels.administration + forces * levels.forces + others * levels.others;
+	assert(std::isfinite(spent) && spent >= 0.0f);
+
+	if(spent > money_at_hand) {
+		// borrow the rest
+		state.world.nation_set_local_loan(n, debt + std::min(credit, spent - money_at_hand));
+		state.world.nation_set_stockpiles(n, economy::money, 0.0f);
+	} else {
+		// pay the debt back with the money that is left
+		auto const repaid = std::min(debt, money_at_hand - spent);
+		state.world.nation_set_local_loan(n, debt - repaid);
+		state.world.nation_set_stockpiles(n, economy::money, money_at_hand - spent - repaid);
+	}
+
+	state.world.nation_set_spending_level(n, levels.forces);
+	state.world.nation_set_effective_construction_spending(n, levels.others);
+	// the schools, the social spending and the investment are shares of this amount
+	state.world.nation_set_last_base_budget(n, service * levels.others);
+
+	scale_construction_demand(state, n, levels.others);
+	update_national_consumption(state, n, levels.forces, levels.others, 1.0f);
+	update_consumption_administration(state, n, service * levels.administration);
+
+	reserved_for_goods = goods_of_forces * levels.forces + stockpile * levels.others;
+	reserved_for_projects = projects * levels.others;
 }
 
 // ### Private Investment ###
@@ -2645,12 +2791,14 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 	// we have to recalculate loan related variables every new round, because they depend on themselves
 
 	static auto spent_on_construction_buffer = state.world.nation_make_vectorizable_float_buffer();
+	static auto reserved_for_goods_buffer = state.world.nation_make_vectorizable_float_buffer(); // only for players
 
 	for(auto n : state.nations_by_rank) {
 		if(!n) {
 			continue;
 		}
 		spent_on_construction_buffer.set(n, 0.f);
+		reserved_for_goods_buffer.set(n, 0.f);
 
 		// handle loans
 		bool is_bankrupt = false;
@@ -2689,8 +2837,18 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			go_bankrupt(state, n);
 			state.world.nation_set_spending_level(n, 0.f);
 			state.world.nation_set_last_base_budget(n, 0.f);
-			update_national_consumption(state, n, 0.f, 0.f);
+			update_national_consumption(state, n, 0.f, 0.f, 0.f);
 			update_consumption_administration(state, n, 0.f);
+			if(uses_player_budget(state, n)) {
+				state.world.nation_set_effective_construction_spending(n, 0.f);
+				scale_construction_demand(state, n, 0.f);
+			}
+		} else if(!presimulation && state.world.nation_get_is_player_controlled(n)) {
+			float reserved_for_goods = 0.f;
+			float reserved_for_projects = 0.f;
+			pay_expenses_of_player(state, n, reserved_for_goods, reserved_for_projects);
+			reserved_for_goods_buffer.set(n, reserved_for_goods);
+			spent_on_construction_buffer.set(n, reserved_for_projects);
 		} else {
 			float spending_scale = 1.0f;
 
@@ -2751,7 +2909,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			spent_on_construction_buffer.set(n, spending_scale * costs.construction);
 
 			// use calculated values to perform actual consumption
-			update_national_consumption(state, n, spending_scale, base_budget);
+			update_national_consumption(state, n, spending_scale, spending_scale, spending_scale);
 			update_consumption_administration(state, n, base_budget);
 		}
 
@@ -3002,7 +3160,9 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 		we iterate over all markets to gather contruction data
 		*/
 		auto nations_commodity_spending = state.world.nation_get_spending_level(n);
+		auto const is_player = uses_player_budget(state, n);
 		float refund = 0.0f;
+		float delivered = 0.0f; // cost of the goods that have arrived
 		{
 			float max_sp = 0.0f;
 			float total = 0.0f;
@@ -3024,6 +3184,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 						* price(state, local_market, c);
 					assert(delta >= 0.f);
 					refund += delta;
+					delivered += val * sat * nations_commodity_spending * spending_level * price(state, local_market, c);
 					total += val;
 					max_sp += val * sat;
 				}
@@ -3032,7 +3193,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			if(total > 0.f)
 				max_sp /= total;
 			state.world.nation_set_effective_naval_spending(
-				n, nations_commodity_spending * max_sp * spending_level);
+				n, military_supplies(nations_commodity_spending * spending_level, max_sp));
 			auto& current_buf = state.world.nation_get_naval_reinforcement_buffer(n);
 			state.world.nation_set_naval_reinforcement_buffer(n, current_buf + state.world.nation_get_effective_naval_spending(n));
 			assert(current_buf >= 0.0f);
@@ -3058,6 +3219,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 						* price(state, local_market, c);
 					assert(delta >= 0.f);
 					refund += delta;
+					delivered += val * sat * nations_commodity_spending * spending_level * price(state, local_market, c);
 					total += val;
 					max_sp += val * sat;
 				}
@@ -3066,17 +3228,18 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 				max_sp /= total;
 			assert(std::isfinite(nations_commodity_spending* max_sp* spending_level));
 			state.world.nation_set_effective_land_spending(
-				n, nations_commodity_spending * max_sp * spending_level);
+				n, military_supplies(nations_commodity_spending * spending_level, max_sp));
 			auto& current_buf = state.world.nation_get_land_reinforcement_buffer(n);
 			state.world.nation_set_land_reinforcement_buffer(n, current_buf + state.world.nation_get_effective_land_spending(n));
 			assert(current_buf >= 0.0f);
 		}
-		{
+		if(!is_player) {
 			state.world.nation_set_effective_construction_spending(
 				n,
 				nations_commodity_spending
 			);
 		}
+		auto const stockpile_spending = state.world.nation_get_effective_construction_spending(n);
 		/*
 		fill stockpiles from the capital market
 		*/
@@ -3087,14 +3250,15 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 			if(difference > 0.f && state.world.nation_get_drawing_on_stockpiles(n, c) == false) {
 				auto sat = state.world.market_get_direct_demand_satisfaction(capital_market, c);
 				auto& curr = state.world.nation_get_stockpiles(n, c);
-				state.world.nation_set_stockpiles(n, c, curr + difference * nations_commodity_spending * sat);
+				state.world.nation_set_stockpiles(n, c, curr + difference * stockpile_spending * sat);
 				auto delta =
 					difference
 					* (1.0f - sat)
-					* nations_commodity_spending
+					* stockpile_spending
 					* price(state, capital_market, c);
 				assert(delta >= 0.f);
 				refund += delta;
+				delivered += difference * sat * stockpile_spending * price(state, capital_market, c);
 			}
 		}
 
@@ -3124,6 +3288,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 							* (1.0f - sat) * nations_commodity_spending * price_of;
 						assert(delta >= 0.f);
 						refund += delta;
+						delivered += overseas_factor * overseas_budget * sat * nations_commodity_spending * price_of;
 					}
 				}
 
@@ -3136,7 +3301,13 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 
 		// finally, pay back refund:
 		assert(std::isfinite(refund) && refund >= 0.0f);
-		state.world.nation_set_stockpiles(n, money, state.world.nation_get_stockpiles(n, money) + refund);
+		assert(std::isfinite(delivered) && delivered >= 0.0f);
+		if(is_player) {
+			auto const difference = reserved_for_goods_buffer.get(n) - delivered;
+			state.world.nation_set_stockpiles(n, money, std::max(0.0f, state.world.nation_get_stockpiles(n, money) + difference));
+		} else {
+			state.world.nation_set_stockpiles(n, money, state.world.nation_get_stockpiles(n, money) + refund);
+		}
 	});
 
 	set_profile_point("refund_nations");
@@ -3380,6 +3551,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 
 	state.world.execute_parallel_over_market([&](auto mids) {
 		ve::apply([&](dcon::market_id mid) {
+			state.world.market_set_tariff_collected(mid, 0.f);
 			state.world.market_for_each_trade_route_as_connected_markets(mid, [&](dcon::trade_route_id route) {
 				if(state.world.trade_route_get_connected_markets(route, 0) == mid) {
 					state.world.market_set_stockpile(
@@ -3733,7 +3905,7 @@ void daily_update(sys::state& state, bool presimulation, float presimulation_sta
 				if(capital.get_nation_from_province_control() == n) {
 					t_total += state.world.market_get_tariff_collected(market);
 				}
-				state.world.market_set_tariff_collected(market, 0.f);
+				// it is set back to zero before the trade of the next day: the budget of a player depends on the income of the last one
 			}
 
 			assert(std::isfinite(t_total));
@@ -4178,7 +4350,7 @@ float estimate_tariff_export_income(sys::state& state, dcon::nation_id n) {
 }
 
 float estimate_social_spending(sys::state& state, dcon::nation_id n) {
-	auto base_budget = state.world.nation_get_stockpiles(n, economy::money);
+	auto base_budget = full_service_cost(state, n);
 	auto const p_level = std::max(0.f, state.world.nation_get_modifier_values(n, sys::national_mod_offsets::pension_level));
 	auto const unemp_level = std::max(0.f, state.world.nation_get_modifier_values(n, sys::national_mod_offsets::unemployment_benefit));
 
@@ -4192,7 +4364,7 @@ float estimate_social_spending(sys::state& state, dcon::nation_id n) {
 }
 
 float estimate_education_spending(sys::state& state, dcon::nation_id n) {
-	auto base_budget = state.world.nation_get_stockpiles(n, economy::money);
+	auto base_budget = full_service_cost(state, n);
 	return float(state.world.nation_get_education_spending(n)) * base_budget / 100.f;
 }
 
@@ -4308,7 +4480,7 @@ float estimate_diplomatic_expenses(sys::state& state, dcon::nation_id n) {
 
 
 float estimate_max_domestic_investment(sys::state& state, dcon::nation_id n) {
-	return state.world.nation_get_stockpiles(n, economy::money);
+	return full_service_cost(state, n);
 }
 
 float estimate_current_domestic_investment(sys::state& state, dcon::nation_id n) {

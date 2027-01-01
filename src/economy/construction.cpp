@@ -1,4 +1,5 @@
 #include "construction.hpp"
+#include "economy.hpp"
 #include "economy_stats.hpp"
 #include "province_templates.hpp"
 #include "text.hpp"
@@ -632,6 +633,19 @@ void populate_state_construction_demand(
 }
 
 
+// more than all the projects of a country together can cost
+inline constexpr float unlimited_construction_budget = 1.0e12f;
+
+void scale_construction_demand(sys::state& state, dcon::nation_id n, float scale) {
+	state.world.nation_for_each_state_ownership(n, [&](auto soid) {
+		auto market = state.world.state_instance_get_market_from_local_market(state.world.state_ownership_get_state(soid));
+		for(uint32_t i = 1; i < state.world.commodity_size(); ++i) {
+			dcon::commodity_id cid{ dcon::commodity_id::value_base_t(i) };
+			state.world.market_set_construction_demand(market, cid, state.world.market_get_construction_demand(market, cid) * scale);
+		}
+	});
+}
+
 void populate_construction_consumption(sys::state& state) {
 	reset_construction_demand(state);
 
@@ -648,6 +662,13 @@ void populate_construction_consumption(sys::state& state) {
 		total_budget.set(ids, ve::max(0.f, base_budget * construction_priority));
 		going_constructions.set(ids, 0);
 	});
+	// the slider of a player is the part of the goods that is bought, and not a part of the treasury
+	for(auto n : state.world.in_nation) {
+		if(uses_player_budget(state, n)) {
+			current_budget.set(n.id, unlimited_construction_budget);
+			total_budget.set(n.id, unlimited_construction_budget);
+		}
+	}
 
 	// count ongoing constructions
 	// we need this number to limit amount of money going into individual constructions
@@ -713,6 +734,11 @@ void populate_construction_consumption(sys::state& state) {
 		float& base_budget = current_budget.get(owner);
 		float budget_limit = total_budget.get(owner) / float(std::max(1, going_constructions.get(owner)));
 		populate_state_construction_demand(state, c, base_budget, budget_limit);
+	}
+
+	for(auto n : state.world.in_nation) {
+		if(uses_player_budget(state, n))
+			scale_construction_demand(state, n, float(state.world.nation_get_construction_spending(n)) / 100.f);
 	}
 }
 
@@ -972,18 +998,33 @@ float estimate_construction_spending_from_budget(sys::state& state, dcon::nation
 	return explain_construction_spending(state, n, current_budget).estimated_spendings;
 }
 
+float full_construction_spending(sys::state& state, dcon::nation_id n) {
+	return explain_construction_spending(state, n, unlimited_construction_budget).estimated_spendings;
+}
+
 construction_spending_explanation explain_construction_spending_now(sys::state& state, dcon::nation_id n) {
 	auto treasury = state.world.nation_get_stockpiles(n, economy::money);
 	auto priority = float(state.world.nation_get_construction_spending(n)) / 100.f;
+	if(uses_player_budget(state, n)) {
+		auto const paid = priority * state.world.nation_get_effective_construction_spending(n);
+		auto result = explain_construction_spending(state, n, unlimited_construction_budget);
+		result.estimated_spendings *= paid;
+		for(auto& entry : result.province_buildings)
+			entry.spending *= paid;
+		for(auto& entry : result.factories)
+			entry.spending *= paid;
+		for(auto& entry : result.land_units)
+			entry.spending *= paid;
+		for(auto& entry : result.naval_units)
+			entry.spending *= paid;
+		return result;
+	}
 	auto current_budget = std::max(0.f, treasury * priority);
 	return explain_construction_spending(state, n, current_budget);
 }
 
 float estimate_construction_spending(sys::state& state, dcon::nation_id n) {
-	auto treasury = state.world.nation_get_stockpiles(n, economy::money);
-	auto priority = float(state.world.nation_get_construction_spending(n)) / 100.f;
-	auto current_budget = std::max(0.f, treasury * priority);
-	return estimate_construction_spending_from_budget(state, n, current_budget);
+	return explain_construction_spending_now(state, n).estimated_spendings;
 }
 
 float estimate_private_construction_spendings(sys::state& state, dcon::nation_id nid) {
@@ -1112,6 +1153,7 @@ void refund_construction_demand(sys::state& state, dcon::nation_id n, float tota
 	uint32_t total_commodities = state.world.commodity_size();
 	float p_spending = state.world.nation_get_private_investment_effective_fraction(n);
 	float refund_amount = 0.0f;
+	float delivered = 0.0f; // cost of the goods that have arrived
 	state.world.nation_for_each_state_ownership(n, [&](auto soid) {
 		auto local_state = state.world.state_ownership_get_state(soid);
 		auto market = state.world.state_instance_get_market_from_local_market(local_state);
@@ -1125,6 +1167,7 @@ void refund_construction_demand(sys::state& state, dcon::nation_id n, float tota
 				nat_demand
 				* (1.0f - d_sat)
 				* com_price;
+			delivered += nat_demand * d_sat * com_price;
 			assert(refund_amount >= 0.0f);
 
 			state.world.market_set_construction_demand(market, c, nat_demand * d_sat);
@@ -1137,7 +1180,12 @@ void refund_construction_demand(sys::state& state, dcon::nation_id n, float tota
 	assert(refund_amount >= 0.0f);
 
 	auto& cur_money = state.world.nation_get_stockpiles(n, economy::money);
-	state.world.nation_set_stockpiles(n, economy::money, cur_money + std::min(refund_amount, total_spent_on_construction));
+	if(uses_player_budget(state, n)) {
+		// the payment was an estimate: now it is known how many goods have arrived
+		state.world.nation_set_stockpiles(n, economy::money, std::max(0.0f, cur_money + total_spent_on_construction - delivered));
+	} else {
+		state.world.nation_set_stockpiles(n, economy::money, cur_money + std::min(refund_amount, total_spent_on_construction));
+	}
 }
 
 void advance_construction(sys::state& state, dcon::nation_id n, float total_spent_on_construction) {
