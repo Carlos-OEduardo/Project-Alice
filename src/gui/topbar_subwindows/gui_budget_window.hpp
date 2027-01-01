@@ -66,11 +66,12 @@ constexpr uint32_t budget_line_mask(T... lines) {
 inline constexpr uint32_t budget_tax_lines = budget_line_mask(budget_line::poor_tax, budget_line::middle_tax, budget_line::rich_tax);
 inline constexpr uint32_t budget_tariff_lines = budget_line_mask(budget_line::tariffs_import, budget_line::tariffs_export);
 inline constexpr uint32_t budget_income_lines = budget_tax_lines | budget_line_bit(budget_line::gold);
-// if there is not enough money, the interest and the administration are paid first, then the forces and then the other expenses
-inline constexpr uint32_t budget_forces_lines = budget_line_mask(budget_line::army, budget_line::navy, budget_line::military, budget_line::overseas);
+// if there is not enough money, this is the order: interest, administration, goods for the forces, pay of the soldiers, other expenses
+inline constexpr uint32_t budget_supply_lines = budget_line_mask(budget_line::army, budget_line::navy, budget_line::overseas);
 inline constexpr uint32_t budget_other_lines = budget_line_mask(budget_line::construction, budget_line::education, budget_line::social,
 	budget_line::domestic_investment, budget_line::stockpile_filling);
-inline constexpr uint32_t budget_expense_lines = budget_line_mask(budget_line::interest, budget_line::administration) | budget_forces_lines | budget_other_lines;
+inline constexpr uint32_t budget_expense_lines = budget_line_mask(budget_line::interest, budget_line::administration, budget_line::military)
+	| budget_supply_lines | budget_other_lines;
 // their cost is a share of the daily income
 inline constexpr uint32_t budget_service_lines = budget_line_mask(budget_line::education, budget_line::administration, budget_line::social,
 	budget_line::domestic_investment);
@@ -318,8 +319,10 @@ struct budget_projection {
 	float paid_part(budget_line line) const {
 		if(line == budget_line::administration)
 			return paid.administration;
-		if(budget_line_is_in(line, budget_forces_lines))
-			return paid.forces;
+		if(budget_line_is_in(line, budget_supply_lines))
+			return paid.supplies;
+		if(line == budget_line::military)
+			return paid.soldiers;
 		return budget_line_is_in(line, budget_other_lines) ? paid.others : 1.0f;
 	}
 	bool is_paid(budget_line line) const {
@@ -448,7 +451,8 @@ private:
 		apply_sliders(budget_expense_lines);
 
 		auto const money = std::max(0.0f, treasury - wanted[size_t(budget_line::interest)]) + credit;
-		paid = economy::share_money(money, wanted[size_t(budget_line::administration)], sum(wanted, budget_forces_lines), sum(wanted, budget_other_lines));
+		paid = economy::share_money(money, wanted[size_t(budget_line::administration)], sum(wanted, budget_supply_lines),
+			wanted[size_t(budget_line::military)], sum(wanted, budget_other_lines));
 		for(size_t i = 0; i < budget_line_count; ++i)
 			current[i] = wanted[i] * paid_part(budget_line(i));
 	}
@@ -638,6 +642,7 @@ public:
 	}
 	// also called after a click on one of the arrows
 	void on_drag_finish(sys::state& state) noexcept override {
+		state.ui_state.last_tooltip = nullptr; // it comes back after dragging
 		if(stored_value == sent_value)
 			return;
 		sent_value = stored_value;
@@ -674,8 +679,9 @@ public:
 		if constexpr(Line == budget_line::poor_tax || Line == budget_line::middle_tax || Line == budget_line::rich_tax)
 			subrect.size.y = 54;
 	}
+	// while the slider is dragged nothing covers the amounts, which follow the mouse
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
+		return state.ui_state.drag_target == slider ? tooltip_behavior::no_tooltip : tooltip_behavior::variable_tooltip;
 	}
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
 		auto const n = state.local_player_nation;
@@ -684,6 +690,10 @@ public:
 			text::add_to_layout_box(state, contents, box, budget_line_label(state, Line), text::text_color::yellow);
 			text::add_space_to_layout_box(state, contents, box);
 			text::localised_single_sub_box(state, contents, box, "alice_budget_setting_percent", text::variable_type::perc, text::int_percentage{ stored_value });
+			if(projection) {
+				text::add_space_to_layout_box(state, contents, box);
+				text::add_to_layout_box(state, contents, box, text::format_money(projection->current[size_t(Line)]) + " a day.");
+			}
 			text::close_layout_box(contents, box);
 		}
 		if(projection)
@@ -865,8 +875,10 @@ public:
 		color = text::text_color::dark_red;
 		if(paid.administration < budget_fully_paid) {
 			set_text(state, "The administration gets only " + whole_percentage(paid.administration) + ", the rest nothing.");
-		} else if(paid.forces < budget_fully_paid) {
-			set_text(state, "Army and navy get only " + whole_percentage(paid.forces) + ", the rest nothing.");
+		} else if(paid.supplies < budget_fully_paid) {
+			set_text(state, "Army and navy get only " + whole_percentage(paid.supplies) + " of their supplies.");
+		} else if(paid.soldiers < budget_fully_paid) {
+			set_text(state, "The soldiers get only " + whole_percentage(paid.soldiers) + " of their pay, the rest nothing.");
 		} else if(paid.others < budget_fully_paid) {
 			set_text(state, "Army and navy are paid, but only " + whole_percentage(paid.others) + " of the rest.");
 		} else if(borrowed >= 0.005f) {
@@ -906,8 +918,9 @@ public:
 			text::close_layout_box(contents, box);
 		};
 		add_group("1. Administration:", projection->paid.administration);
-		add_group("2. Army, navy and the pay of the soldiers:", projection->paid.forces);
-		add_group("3. Everything else, in equal parts:", projection->paid.others);
+		add_group("2. Supplies of the army and the navy:", projection->paid.supplies);
+		add_group("3. Pay of the soldiers:", projection->paid.soldiers);
+		add_group("4. Everything else, in equal parts:", projection->paid.others);
 	}
 };
 
