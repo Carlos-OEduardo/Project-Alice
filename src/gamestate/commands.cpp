@@ -5904,6 +5904,8 @@ void execute_notify_start_game(sys::state& state, dcon::nation_id source) {
 	for(const auto n : state.world.in_nation) {
 		if(state.world.nation_get_is_player_controlled(n)) {
 			ai::remove_ai_data(state, n);
+			// the sliders of the budget mean something else for a player than for the computer
+			economy::adopt_player_budget(state, n);
 			// give back units if puppet becomes player controlled
 			if(bool(state.world.nation_get_overlord_as_subject(n)) && state.world.nation_get_overlord_commanding_units(n)) {
 				military::give_back_units(state, n);
