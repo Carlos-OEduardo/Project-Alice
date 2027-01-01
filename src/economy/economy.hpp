@@ -239,12 +239,14 @@ float estimate_daily_income(sys::state& state, dcon::nation_id n);
 //
 // The computer spends shares of its whole treasury every day. For a player the treasury works as in the original game: what is
 // not spent stays in it, and the expenses do not grow with it.
-// - Administration, education, social spending and domestic investment: at 100% each of them costs player_service_share of the
-//   income of one day.
+// - Administration: at 100% it costs player_administration_share of the income of one day. It brings a good part of this money
+//   back, because it collects the taxes.
+// - Education, social spending and domestic investment: at 100% each of them costs player_service_share of this income.
 // - Armed forces, provinces overseas and projects: the goods that they need. Only the goods that arrive are paid.
 // - Soldiers and officers: their pay.
 // If there is not enough money, the administration is paid first, then the armed forces, and the rest shares what is left.
 
+inline constexpr float player_administration_share = 1.0f / 2.0f;
 inline constexpr float player_service_share = 1.0f / 3.0f;
 
 // the part of each group of expenses that can be paid, from 0 to 1
@@ -261,7 +263,9 @@ bool uses_player_budget(sys::state const& state, dcon::nation_id n);
 void adopt_player_budget(sys::state& state, dcon::nation_id n);
 // taxes, tariffs, gold and payments between countries
 float daily_income_of_player(sys::state& state, dcon::nation_id n);
-// cost of the administration, of the schools, of the social spending or of the domestic investment with the slider at 100%
+// cost of the administration with the slider at 100%
+float full_administration_cost(sys::state& state, dcon::nation_id n);
+// cost of the schools, of the social spending or of the domestic investment with the slider at 100%
 float full_service_cost(sys::state& state, dcon::nation_id n);
 
 // ### Supplies of the armed forces ###

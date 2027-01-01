@@ -1337,13 +1337,13 @@ void adopt_player_budget(sys::state& state, dcon::nation_id n) {
 		return;
 
 	// a share of the treasury, which the computer spends completely every day, becomes a share of the cost of a service
-	auto const translated = [](int32_t setting) {
-		return int8_t(std::clamp(int32_t(float(setting) / player_service_share + 0.5f), 0, 100));
+	auto const translated = [](int32_t setting, float share_at_full) {
+		return int8_t(std::clamp(int32_t(float(setting) / share_at_full + 0.5f), 0, 100));
 	};
-	state.world.nation_set_administrative_spending(n, translated(int32_t(state.world.nation_get_administrative_spending(n))));
-	state.world.nation_set_education_spending(n, translated(int32_t(state.world.nation_get_education_spending(n))));
-	state.world.nation_set_social_spending(n, translated(int32_t(state.world.nation_get_social_spending(n))));
-	state.world.nation_set_domestic_investment_spending(n, translated(int32_t(state.world.nation_get_domestic_investment_spending(n))));
+	state.world.nation_set_administrative_spending(n, translated(int32_t(state.world.nation_get_administrative_spending(n)), player_administration_share));
+	state.world.nation_set_education_spending(n, translated(int32_t(state.world.nation_get_education_spending(n)), player_service_share));
+	state.world.nation_set_social_spending(n, translated(int32_t(state.world.nation_get_social_spending(n)), player_service_share));
+	state.world.nation_set_domestic_investment_spending(n, translated(int32_t(state.world.nation_get_domestic_investment_spending(n)), player_service_share));
 	// as in the original game, the maintenance of the provinces overseas is always paid
 	state.world.nation_set_overseas_spending(n, int8_t(100));
 
@@ -1361,6 +1361,12 @@ void adopt_player_budget(sys::state& state, dcon::nation_id n) {
 float daily_income_of_player(sys::state& state, dcon::nation_id n) {
 	return std::max(0.0f, estimate_daily_income(state, n) + tariffs_of_last_day(state, n)
 		+ estimate_gold_income(state, n) + estimate_diplomatic_balance(state, n));
+}
+
+float full_administration_cost(sys::state& state, dcon::nation_id n) {
+	return uses_player_budget(state, n)
+		? daily_income_of_player(state, n) * player_administration_share
+		: std::max(0.0f, state.world.nation_get_stockpiles(n, economy::money));
 }
 
 float full_service_cost(sys::state& state, dcon::nation_id n) {
@@ -1555,8 +1561,10 @@ void pay_expenses_of_player(sys::state& state, dcon::nation_id n, float& reserve
 	};
 
 	// what the sliders ask for
-	auto const service = full_service_cost(state, n);
-	auto const administration = full_spendings_administration(state, n, service);
+	auto const income = daily_income_of_player(state, n);
+	auto const service = income * player_service_share;
+	auto const administration_at_full = income * player_administration_share;
+	auto const administration = full_spendings_administration(state, n, administration_at_full);
 
 	auto const goods_of_forces =
 		estimate_land_spending(state, n) * share(state.world.nation_get_land_spending(n))
@@ -1614,7 +1622,7 @@ void pay_expenses_of_player(sys::state& state, dcon::nation_id n, float& reserve
 
 	scale_construction_demand(state, n, levels.others);
 	update_national_consumption(state, n, levels.forces, levels.others, 1.0f);
-	update_consumption_administration(state, n, service * levels.administration);
+	update_consumption_administration(state, n, administration_at_full * levels.administration);
 
 	reserved_for_goods = goods_of_forces * levels.forces + stockpile * levels.others;
 	reserved_for_projects = projects * levels.others;
