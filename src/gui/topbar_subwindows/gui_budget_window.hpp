@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,7 +23,7 @@
 #include "text.hpp"
 
 // The classic budget window (country_budget), with a slider for every setting.
-// The amounts follow the same formulas as budgetwindow.cpp.
+// Every amount is what is really collected or paid, by the rules of the budget of a player in economy.hpp.
 
 namespace ui {
 
@@ -41,10 +42,9 @@ enum class budget_line : uint8_t {
 	social,
 	military,
 	domestic_investment,
-	overseas,
 	// lines without a slider
+	overseas,
 	stockpile_filling,
-	subsidies,
 	interest,
 	gold,
 	diplomatic_balance,
@@ -53,7 +53,7 @@ enum class budget_line : uint8_t {
 };
 
 inline constexpr size_t budget_line_count = size_t(budget_line::count);
-inline constexpr size_t budget_slider_count = size_t(budget_line::overseas) + 1;
+inline constexpr size_t budget_slider_count = size_t(budget_line::domestic_investment) + 1;
 
 constexpr uint32_t budget_line_bit(budget_line line) {
 	return uint32_t(1) << uint32_t(line);
@@ -63,14 +63,27 @@ constexpr uint32_t budget_line_mask(T... lines) {
 	return (budget_line_bit(lines) | ...);
 }
 
-inline constexpr uint32_t budget_income_lines = budget_line_mask(budget_line::poor_tax, budget_line::middle_tax, budget_line::rich_tax, budget_line::gold);
-inline constexpr uint32_t budget_expense_lines = budget_line_mask(budget_line::army, budget_line::navy, budget_line::construction, budget_line::education,
-	budget_line::administration, budget_line::social, budget_line::military, budget_line::domestic_investment, budget_line::overseas,
-	budget_line::stockpile_filling, budget_line::subsidies, budget_line::interest);
+inline constexpr uint32_t budget_tax_lines = budget_line_mask(budget_line::poor_tax, budget_line::middle_tax, budget_line::rich_tax);
+inline constexpr uint32_t budget_tariff_lines = budget_line_mask(budget_line::tariffs_import, budget_line::tariffs_export);
+inline constexpr uint32_t budget_income_lines = budget_tax_lines | budget_line_bit(budget_line::gold);
+// if there is not enough money, the interest and the administration are paid first, then the forces and then the other expenses
+inline constexpr uint32_t budget_forces_lines = budget_line_mask(budget_line::army, budget_line::navy, budget_line::military, budget_line::overseas);
+inline constexpr uint32_t budget_other_lines = budget_line_mask(budget_line::construction, budget_line::education, budget_line::social,
+	budget_line::domestic_investment, budget_line::stockpile_filling);
+inline constexpr uint32_t budget_expense_lines = budget_line_mask(budget_line::interest, budget_line::administration) | budget_forces_lines | budget_other_lines;
+// their cost is a share of the daily income
+inline constexpr uint32_t budget_service_lines = budget_line_mask(budget_line::education, budget_line::administration, budget_line::social,
+	budget_line::domestic_investment);
+// everything that is bought in the section of the national stockpile
+inline constexpr uint32_t budget_stockpile_lines = budget_line_mask(budget_line::army, budget_line::navy, budget_line::construction,
+	budget_line::overseas, budget_line::stockpile_filling);
 inline constexpr uint32_t budget_all_lines = (uint32_t(1) << uint32_t(budget_line::count)) - 1;
 
-inline bool budget_line_is_expense(budget_line line) {
-	return (budget_expense_lines & budget_line_bit(line)) != 0;
+// an expense that is paid up to this part counts as paid
+inline constexpr float budget_fully_paid = 0.995f;
+
+inline bool budget_line_is_in(budget_line line, uint32_t lines) {
+	return (lines & budget_line_bit(line)) != 0;
 }
 
 inline std::string_view budget_line_name(budget_line line) {
@@ -105,8 +118,6 @@ inline std::string_view budget_line_name(budget_line line) {
 		return "budget_overseas";
 	case budget_line::stockpile_filling:
 		return "budget_national_stockpile";
-	case budget_line::subsidies:
-		return "budget_industrial_subsidies";
 	case budget_line::interest:
 		return "interest";
 	case budget_line::gold:
@@ -118,37 +129,41 @@ inline std::string_view budget_line_name(budget_line line) {
 	}
 }
 
-// what the slider of a line does
+// what the money of a line is for
 inline std::string_view budget_line_description(budget_line line) {
 	switch(line) {
 	case budget_line::poor_tax:
-		return "Takes a part of the money of the poor strata every day. The more you take, the less these POPs can buy. How much of it you really collect depends on your tax efficiency and on your administration.";
+		return "Takes a part of the money of the poor strata every day. The more you take, the less these POPs can buy.";
 	case budget_line::middle_tax:
-		return "Takes a part of the money of the middle strata every day. The more you take, the less these POPs can buy. How much of it you really collect depends on your tax efficiency and on your administration.";
+		return "Takes a part of the money of the middle strata every day. The more you take, the less these POPs can buy.";
 	case budget_line::rich_tax:
-		return "Takes a part of the money of the rich strata every day. The more you take, the less these POPs can buy and invest. How much of it you really collect depends on your tax efficiency and on your administration.";
+		return "Takes a part of the money of the rich strata every day. The more you take, the less these POPs can buy and invest.";
 	case budget_line::tariffs_import:
 		return "A tax on the goods that come from other countries. High tariffs protect your producers, but fewer goods arrive and your POPs and factories pay more for them.";
 	case budget_line::tariffs_export:
 		return "A tax on the goods that are sold to other countries. High tariffs keep more goods at home, but your producers sell less abroad.";
 	case budget_line::army:
-		return "Buys the supplies of your regiments. The lower it is, the slower they recover their organisation and replace their losses. The pay that leads POPs to become soldiers is the Military Spending slider.";
+		return "Buys the supplies of your regiments. They need them to recover their organisation and to replace their losses. To get more soldiers, raise the Military Spending.";
 	case budget_line::navy:
-		return "Buys the supplies of your ships. The lower it is, the slower they are repaired and the less organisation they recover.";
+		return "Buys the supplies of your ships. They need them to recover their organisation and to be repaired in port.";
 	case budget_line::construction:
-		return "Pays for what you are building: regiments, ships, forts, railroads, naval bases and factories. It is the part of the treasury that can be spent on them every day: a low setting saves money but makes them slower.";
+		return "Buys the goods for everything that you are building: regiments, ships, forts, railroads, naval bases and factories. At 50% only half of the goods are bought every day, and the works take longer.";
 	case budget_line::education:
-		return "The part of the treasury that goes to public schools every day. They raise the literacy of the POPs of your primary and accepted cultures. High spending also leads more POPs to become clergymen.";
+		return "Pays the schools. They raise the literacy of the POPs of your primary and accepted cultures. High spending also leads more POPs to become clergymen.";
 	case budget_line::administration:
-		return "The part of the treasury that pays the officials of the state every day. They extend its control over the provinces: you collect more taxes and tariffs, fight crime better and build at a lower cost.";
+		return "Pays the officials of the state. They slowly extend its control over the provinces: you collect more taxes and tariffs, fight crime better and build at a lower cost. They are always paid first.";
 	case budget_line::social:
-		return "The part of the treasury that is paid every day as pensions and unemployment benefits. It depends on these two social reforms: without them nothing is spent.";
+		return "Pays the pensions and the unemployment benefits of your social reforms.";
 	case budget_line::military:
-		return "The pay of your soldiers and officers. As in the original game, the higher it is, the more POPs become soldiers and officers.";
+		return "The pay of your soldiers and officers. The higher it is, the more POPs become soldiers and officers.";
 	case budget_line::domestic_investment:
-		return "The part of the treasury that is given every day to capitalists and aristocrats. They live better and invest some of it in new factories and railroads, if you are civilized and your economic policy allows it.";
+		return "Gives money to your capitalists and aristocrats. They live better and invest a part of it in new factories and railroads, if you are civilized and your economic policy allows it.";
 	case budget_line::overseas:
-		return "Buys goods for your provinces on other continents. Above 50% their POPs become less militant every month, below 50% more militant. Without such provinces nothing is spent.";
+		return "Goods for your provinces on other continents. As in the original game, they are always bought. Without such provinces nothing is spent.";
+	case budget_line::stockpile_filling:
+		return "Goods for the reserves of the state, as you set them in the trade window.";
+	case budget_line::interest:
+		return "Interest on your debt.";
 	default:
 		return "";
 	}
@@ -170,20 +185,6 @@ inline std::string budget_line_title(sys::state& state, budget_line line) {
 }
 inline std::string budget_line_label(sys::state& state, budget_line line) {
 	return budget_line_title(state, line) + ":";
-}
-
-inline void describe_budget_line(sys::state& state, text::columnar_layout& contents, budget_line line) {
-	auto box = text::open_layout_box(contents, 0);
-	text::add_unparsed_text_to_layout_box(state, contents, box, budget_line_description(line));
-	text::close_layout_box(contents, box);
-
-	if(line == budget_line::military) {
-		// the conditions of the POPs take this setting for the full pay
-		auto const full_effect = int32_t(100.0f / std::max(state.defines.alice_military_spending_trigger_div, 1.0f));
-		auto more = text::open_layout_box(contents, 0);
-		text::add_unparsed_text_to_layout_box(state, contents, more, (full_effect < 100 ? "This effect is complete at " + std::to_string(full_effect) + "%: above it they only earn more. " : std::string()) + "At 50% they get a quarter of the full pay.");
-		text::close_layout_box(contents, more);
-	}
 }
 
 // the setting that the slider of a line changes
@@ -213,10 +214,8 @@ inline int8_t& budget_setting(command::budget_settings_data& settings, budget_li
 		return settings.social_spending;
 	case budget_line::military:
 		return settings.military_spending;
-	case budget_line::domestic_investment:
-		return settings.domestic_investment;
 	default:
-		return settings.overseas;
+		return settings.domestic_investment;
 	}
 }
 
@@ -235,7 +234,6 @@ inline command::budget_settings_data current_budget_settings(sys::state& state, 
 	settings.social_spending = int8_t(state.world.nation_get_social_spending(n));
 	settings.military_spending = int8_t(state.world.nation_get_military_spending(n));
 	settings.domestic_investment = int8_t(state.world.nation_get_domestic_investment_spending(n));
-	settings.overseas = int8_t(state.world.nation_get_overseas_spending(n));
 	return settings;
 }
 
@@ -285,48 +283,86 @@ inline void describe_welfare(sys::state& state, text::columnar_layout& contents,
 }
 
 // What every line of the budget is worth. The window calculates it once per update and all of its texts and charts read it from
-// here; a slider that is being dragged changes its own line, so that the totals follow the mouse.
+// here. A slider that is being dragged changes it too, so that all the amounts follow the mouse.
 struct budget_projection {
-	std::array<float, budget_line_count> full{}; // with the slider at 100%, or the present amount if the line has no slider
-	std::array<float, budget_line_count> current{};
-	std::array<welfare_sizes, 3> welfare{}; // by strata
-	float treasury = 0.0f;
+	using amounts = std::array<float, budget_line_count>;
 
-	float amount_at(sys::state& state, dcon::nation_id n, budget_line line, int32_t setting) const {
-		auto const share = float(setting) / 100.0f;
-		switch(line) {
-		case budget_line::military: // wages grow with the square of the setting
-			return full[size_t(line)] * share * share;
-		case budget_line::construction: // limited by the needs of each project
-			return economy::estimate_construction_spending_from_budget(state, n, treasury * share);
-		default:
-			return full[size_t(line)] * share;
+	amounts full{}; // with the slider at 100%, or the present amount if the line has no slider
+	amounts wanted{}; // with the slider where it is
+	amounts current{}; // what is really collected or paid
+	std::array<int32_t, budget_slider_count> settings{};
+	std::array<float, 3> collected_share{}; // part of the tax of each strata that reaches the treasury
+	std::array<welfare_sizes, 3> welfare{}; // by strata
+	economy::budget_levels paid;
+	float treasury = 0.0f;
+	float debt = 0.0f;
+	float credit = 0.0f; // what can still be borrowed
+	float controlled_population = 0.0f; // from 0 to 1
+
+	static float sum(amounts const& values, uint32_t lines) {
+		float total = 0.0f;
+		for(size_t i = 0; i < budget_line_count; ++i) {
+			if(budget_line_is_in(budget_line(i), lines))
+				total += values[i];
 		}
+		return total;
 	}
-	void move_slider(sys::state& state, dcon::nation_id n, budget_line line, int32_t setting) {
-		current[size_t(line)] = amount_at(state, n, line, setting);
+	// what changes the treasury (or the debt) every day
+	float balance() const {
+		return sum(current, budget_all_lines & ~budget_expense_lines) - sum(current, budget_expense_lines);
+	}
+	float borrowed() const {
+		return std::max(0.0f, sum(current, budget_expense_lines) - treasury);
+	}
+	// the part of an expense that can be paid
+	float paid_part(budget_line line) const {
+		if(line == budget_line::administration)
+			return paid.administration;
+		if(budget_line_is_in(line, budget_forces_lines))
+			return paid.forces;
+		return budget_line_is_in(line, budget_other_lines) ? paid.others : 1.0f;
+	}
+	bool is_paid(budget_line line) const {
+		return wanted[size_t(line)] < 0.005f || paid_part(line) >= budget_fully_paid;
+	}
+	// an expense that does not exist in this country, whatever its slider says
+	bool is_useless(budget_line line) const {
+		return budget_line_is_in(line, budget_service_lines & ~services);
+	}
+
+	void move_slider(budget_line line, int32_t setting) {
+		settings[size_t(line)] = setting;
+		recalculate();
 	}
 
 	void update(sys::state& state, dcon::nation_id n) {
 		full.fill(0.0f);
-		for(auto& w : welfare)
-			w.fill(0.0f);
 		auto const amount = [&](budget_line line) -> float& { return full[size_t(line)]; };
 		treasury = std::max(0.0f, state.world.nation_get_stockpiles(n, economy::money));
+		debt = state.world.nation_get_local_loan(n);
+		credit = economy::can_take_loans(state, n) ? std::max(0.0f, economy::max_loan(state, n) - debt) : 0.0f;
 
+		// taxes
+		std::array<float, 3> tax_base{};
+		float population = 0.0f;
+		float controlled = 0.0f;
 		for(auto po : state.world.nation_get_province_ownership(n)) {
-			auto const tax = economy::explain_tax_income_local(state, n, po.get_province());
+			dcon::province_id const province = po.get_province().id;
+			auto const tax = economy::explain_tax_income_local(state, n, province);
+			tax_base[0] += tax.poor_potential;
+			tax_base[1] += tax.mid_potential;
+			tax_base[2] += tax.rich_potential;
 			amount(budget_line::poor_tax) += tax.poor_potential * tax.local_multiplier;
 			amount(budget_line::middle_tax) += tax.mid_potential * tax.local_multiplier;
 			amount(budget_line::rich_tax) += tax.rich_potential * tax.local_multiplier;
 
-			for(auto pl : po.get_province().get_pop_location()) {
-				dcon::pop_id const pop = pl.get_pop().id;
-				auto const strata = size_t(state.world.pop_type_get_strata(state.world.pop_get_poptype(pop)));
-				if(strata < welfare.size())
-					welfare[strata][pop_welfare_group(state, pop)] += state.world.pop_get_size(pop);
-			}
+			auto const people = state.world.province_get_demographics(province, demographics::total);
+			population += people;
+			controlled += people * std::min(1.0f, state.world.province_get_control_ratio(province));
 		}
+		for(size_t i = 0; i < tax_base.size(); ++i)
+			collected_share[i] = tax_base[i] > 0.0f ? full[i] / tax_base[i] : 0.0f;
+		controlled_population = population > 0.0f ? controlled / population : 0.0f;
 
 		// the estimates of the tariffs already include the present rates
 		auto const import_rate = float(state.world.nation_get_tariffs_import(n));
@@ -335,34 +371,161 @@ struct budget_projection {
 			amount(budget_line::tariffs_import) = economy::estimate_tariff_import_income(state, n) * 100.0f / import_rate;
 		if(export_rate > 0.0f)
 			amount(budget_line::tariffs_export) = economy::estimate_tariff_export_income(state, n) * 100.0f / export_rate;
+		amount(budget_line::gold) = economy::estimate_gold_income(state, n);
+		amount(budget_line::diplomatic_balance) = economy::estimate_diplomatic_balance(state, n);
 
-		// these settings are a part of the treasury
+		// goods and soldiers
+		amount(budget_line::army) = economy::estimate_land_spending(state, n);
+		amount(budget_line::navy) = economy::estimate_naval_spending(state, n);
+		amount(budget_line::construction) = economy::full_construction_spending(state, n);
+		amount(budget_line::military) = economy::estimate_pop_payouts_by_income_type(state, n, culture::income_type::military);
+		amount(budget_line::overseas) = economy::estimate_overseas_penalty_spending(state, n);
+		amount(budget_line::stockpile_filling) = economy::estimate_stockpile_filling_spending(state, n);
+		amount(budget_line::interest) = economy::interest_payment(state, n);
+
+		// the cost of the services follows the income
 		auto const pensions = std::max(0.0f, state.world.nation_get_modifier_values(n, sys::national_mod_offsets::pension_level));
 		auto const benefits = std::max(0.0f, state.world.nation_get_modifier_values(n, sys::national_mod_offsets::unemployment_benefit));
 		auto const investors = state.world.nation_get_demographics(n, demographics::to_key(state, state.culture_definitions.capitalists))
 			+ state.world.nation_get_demographics(n, demographics::to_key(state, state.culture_definitions.aristocrat));
-		amount(budget_line::education) = treasury;
-		amount(budget_line::administration) = economy::estimate_spendings_administration(state, n, 1.0f);
-		amount(budget_line::social) = pensions + benefits > 0.0f ? treasury : 0.0f;
-		amount(budget_line::domestic_investment) = investors > 0.0f ? treasury : 0.0f;
+		services = budget_line_mask(budget_line::education, budget_line::administration);
+		if(pensions + benefits > 0.0f)
+			services |= budget_line_bit(budget_line::social);
+		if(investors > 0.0f)
+			services |= budget_line_bit(budget_line::domestic_investment);
 
-		amount(budget_line::army) = economy::estimate_land_spending(state, n);
-		amount(budget_line::navy) = economy::estimate_naval_spending(state, n);
-		amount(budget_line::military) = economy::estimate_pop_payouts_by_income_type(state, n, culture::income_type::military);
-		amount(budget_line::overseas) = economy::estimate_overseas_penalty_spending(state, n);
-
-		amount(budget_line::stockpile_filling) = economy::estimate_stockpile_filling_spending(state, n);
-		amount(budget_line::subsidies) = economy::estimate_subsidy_spending(state, n);
-		amount(budget_line::interest) = economy::interest_payment(state, n);
-		amount(budget_line::gold) = economy::estimate_gold_income(state, n);
-		amount(budget_line::diplomatic_balance) = economy::estimate_diplomatic_balance(state, n);
-
-		current = full;
-		auto settings = current_budget_settings(state, n);
+		auto present = current_budget_settings(state, n);
 		for(size_t i = 0; i < budget_slider_count; ++i)
-			move_slider(state, n, budget_line(i), int32_t(budget_setting(settings, budget_line(i))));
+			settings[i] = int32_t(budget_setting(present, budget_line(i)));
+
+		// the game calculates the cost of the services with the income of the last day
+		income_correction = 0.0f;
+		recalculate();
+		income_correction = economy::daily_income_of_player(state, n) - sum(wanted, budget_all_lines & ~budget_expense_lines);
+		recalculate();
+	}
+
+	void update_welfare(sys::state& state, dcon::nation_id n) {
+		for(auto& w : welfare)
+			w.fill(0.0f);
+		for(auto po : state.world.nation_get_province_ownership(n)) {
+			for(auto pl : po.get_province().get_pop_location()) {
+				dcon::pop_id const pop = pl.get_pop().id;
+				auto const strata = size_t(state.world.pop_type_get_strata(state.world.pop_get_poptype(pop)));
+				if(strata < welfare.size())
+					welfare[strata][pop_welfare_group(state, pop)] += state.world.pop_get_size(pop);
+			}
+		}
+	}
+
+private:
+	uint32_t services = 0; // the services that cost something in this country
+	float income_correction = 0.0f;
+
+	// the part of the full amount that the slider of a line asks for
+	float slider_share(budget_line line) const {
+		if(size_t(line) >= budget_slider_count)
+			return 1.0f;
+		auto const share = float(settings[size_t(line)]) / 100.0f;
+		return line == budget_line::military ? share * share : share; // the pay grows with the square of the setting
+	}
+	void apply_sliders(uint32_t lines) {
+		for(size_t i = 0; i < budget_line_count; ++i) {
+			if(budget_line_is_in(budget_line(i), lines))
+				wanted[i] = full[i] * slider_share(budget_line(i));
+		}
+	}
+
+	void recalculate() {
+		constexpr auto income_lines = budget_all_lines & ~budget_expense_lines;
+		apply_sliders(income_lines);
+		auto const service_cost = std::max(0.0f, sum(wanted, income_lines) + income_correction) * economy::player_service_share;
+		for(size_t i = 0; i < budget_line_count; ++i) {
+			if(budget_line_is_in(budget_line(i), budget_service_lines))
+				full[i] = budget_line_is_in(budget_line(i), services) ? service_cost : 0.0f;
+		}
+		apply_sliders(budget_expense_lines);
+
+		auto const money = std::max(0.0f, treasury - wanted[size_t(budget_line::interest)]) + credit;
+		paid = economy::share_money(money, wanted[size_t(budget_line::administration)], sum(wanted, budget_forces_lines), sum(wanted, budget_other_lines));
+		for(size_t i = 0; i < budget_line_count; ++i)
+			current[i] = wanted[i] * paid_part(budget_line(i));
 	}
 };
+
+inline void add_budget_text(sys::state& state, text::columnar_layout& contents, std::string const& sentence, text::text_color color = text::text_color::white) {
+	auto box = text::open_layout_box(contents, 0);
+	text::add_to_layout_box(state, contents, box, sentence, color);
+	text::close_layout_box(contents, box);
+}
+
+// what the money of a line is for, what it costs and what it does at the moment
+inline void describe_budget_line(sys::state& state, text::columnar_layout& contents, budget_projection const& projection, budget_line line) {
+	auto const n = state.local_player_nation;
+	auto const whole_percentage = [](float value) { return text::format_percentage(value, 0); };
+	add_budget_text(state, contents, std::string(budget_line_description(line)));
+
+	if(line == budget_line::social && projection.is_useless(line)) {
+		add_budget_text(state, contents, "You have no such reforms yet, so nothing is spent.", text::text_color::yellow);
+		return;
+	}
+	if(line == budget_line::domestic_investment && projection.is_useless(line)) {
+		add_budget_text(state, contents, "You have no capitalists or aristocrats, so nothing is spent.", text::text_color::yellow);
+		return;
+	}
+
+	if(budget_line_is_in(line, budget_tax_lines)) {
+		add_budget_text(state, contents, "At the moment " + whole_percentage(projection.collected_share[size_t(line)])
+			+ " of this tax reaches the treasury. It depends on your tax efficiency and on the control of your administration over the provinces.");
+	} else if(line == budget_line::administration) {
+		add_budget_text(state, contents, "They control " + whole_percentage(projection.controlled_population) + " of your population.");
+	} else if(line == budget_line::military) {
+		// the conditions of the POPs take this setting for the full pay
+		auto const full_effect = int32_t(100.0f / std::max(state.defines.alice_military_spending_trigger_div, 1.0f));
+		add_budget_text(state, contents, (full_effect < 100 ? "This effect is complete at " + std::to_string(full_effect) + "%: above it they only earn more. " : std::string())
+			+ "At 50% they get a quarter of the full pay.");
+	} else if((line == budget_line::army || line == budget_line::navy) && projection.full[size_t(line)] > 0.0f) {
+		auto const is_army = line == budget_line::army;
+		auto const supplies = is_army ? state.world.nation_get_effective_land_spending(n) : state.world.nation_get_effective_naval_spending(n);
+		auto const bought = state.world.nation_get_spending_level(n)
+			* float(is_army ? state.world.nation_get_land_spending(n) : state.world.nation_get_naval_spending(n)) / 100.0f;
+		add_budget_text(state, contents, std::string(is_army ? "Your regiments" : "Your ships") + " got " + whole_percentage(supplies) + " of their supplies yesterday."
+			+ (supplies < bought - 0.02f ? " Some of the goods are not for sale: without them they get at least half." : ""));
+	}
+
+	if(budget_line_is_in(line, budget_expense_lines) && size_t(line) < budget_slider_count) {
+		auto const highest = text::format_money(projection.full[size_t(line)]);
+		add_budget_text(state, contents, budget_line_is_in(line, budget_service_lines)
+			? "At 100% it costs a third of your daily income: " + highest + "."
+			: "At 100% it costs " + highest + " a day.");
+		if(!projection.is_paid(line)) {
+			add_budget_text(state, contents, "There is not enough money: only " + whole_percentage(projection.paid_part(line)) + " of it is paid.", text::text_color::red);
+		}
+	}
+}
+
+// all the lines of the budget, as in the original tooltip of the treasury
+inline void describe_budget(sys::state& state, text::columnar_layout& contents, budget_projection const& projection) {
+	auto const add_amount = [&](std::string const& name, float amount, int32_t indent) {
+		auto box = text::open_layout_box(contents, indent);
+		text::add_to_layout_box(state, contents, box, name);
+		text::add_space_to_layout_box(state, contents, box);
+		text::add_to_layout_box(state, contents, box, text::format_money(amount), amount < 0.0f ? text::text_color::red : text::text_color::green);
+		text::close_layout_box(contents, box);
+	};
+	constexpr auto income_lines = budget_all_lines & ~budget_expense_lines;
+	auto const add_group = [&](std::string_view key, uint32_t lines, float sign) {
+		add_amount(text::produce_simple_string(state, key) + ":", sign * budget_projection::sum(projection.current, lines), 0);
+		for(size_t i = 0; i < budget_line_count; ++i) {
+			auto const amount = projection.current[i];
+			if(budget_line_is_in(budget_line(i), lines) && std::abs(amount) >= 0.005f)
+				add_amount(budget_line_label(state, budget_line(i)), sign * amount, 15);
+		}
+	};
+	add_group("budget_daily_income", income_lines, 1.0f);
+	add_group("budget_daily_expenses", budget_expense_lines, -1.0f);
+	add_amount(text::produce_simple_string(state, "budget_daily_balance") + ":", projection.balance(), 0);
+}
 
 struct budget_slider_signal {
 	budget_line line = budget_line::poor_tax;
@@ -395,6 +558,11 @@ void describe_upkeep_goods(sys::state& state, text::columnar_layout& contents, d
 		auto box = text::open_layout_box(contents, 0);
 		text::add_unparsed_text_to_layout_box(state, contents, box, text::get_commodity_text_icon(state, cid));
 		text::localised_format_box(state, contents, box, "alice_spending_commodity", m);
+		auto const for_sale = value > 0.0f ? cost / value : 1.0f;
+		if(for_sale < budget_fully_paid) {
+			text::add_space_to_layout_box(state, contents, box);
+			text::add_to_layout_box(state, contents, box, text::format_percentage(for_sale, 0) + " for sale", for_sale < 0.5f ? text::text_color::red : text::text_color::orange);
+		}
 		text::close_layout_box(contents, box);
 	}
 }
@@ -450,9 +618,10 @@ public:
 	budget_projection* projection = nullptr;
 
 	// makes the slider shorter than the one of the .gui file
-	void set_track_width(int16_t width) noexcept {
+	void set_width(int16_t total_width) noexcept {
 		if(!track || !right)
 			return;
+		auto const width = int16_t(total_width - settings.buttons_size * 2);
 		track->base_data.size.x = width;
 		settings.track_size = width;
 		right->base_data.position.x = int16_t(width + settings.buttons_size);
@@ -490,7 +659,8 @@ public:
 			update_raw_value(state, int32_t(budget_setting(present, Line)));
 			sent_value = stored_value;
 		}
-		announce(state, stored_value);
+		if(projection && projection->settings[size_t(Line)] != stored_value)
+			announce(state, stored_value);
 	}
 
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
@@ -505,7 +675,8 @@ public:
 			text::localised_single_sub_box(state, contents, box, "alice_budget_setting_percent", text::variable_type::perc, text::int_percentage{ stored_value });
 			text::close_layout_box(contents, box);
 		}
-		describe_budget_line(state, contents, Line);
+		if(projection)
+			describe_budget_line(state, contents, *projection, Line);
 		text::add_line_break_to_layout(state, contents);
 
 		if constexpr(Line == budget_line::poor_tax || Line == budget_line::middle_tax || Line == budget_line::rich_tax) {
@@ -543,15 +714,16 @@ private:
 	// tells the window where the slider is, for the amounts and percentages
 	void announce(sys::state& state, int32_t v) noexcept {
 		if(projection)
-			projection->move_slider(state, state.local_player_nation, Line, v);
+			projection->move_slider(Line, v);
 		send(state, parent, budget_slider_signal{ Line, v });
 	}
 };
 
-// the name or the icon of a line, that explains what its slider does
+// the name or the icon of a line, that explains what its money is for
 template<class element_type>
 class budget_explained : public element_type {
 public:
+	budget_projection const* projection = nullptr;
 	budget_line line = budget_line::poor_tax;
 
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
@@ -561,20 +733,34 @@ public:
 		auto box = text::open_layout_box(contents, 0);
 		text::add_to_layout_box(state, contents, box, budget_line_title(state, line), text::text_color::yellow);
 		text::close_layout_box(contents, box);
-		describe_budget_line(state, contents, line);
+		if(projection)
+			describe_budget_line(state, contents, *projection, line);
 	}
 };
 
-// position of one slider, in percent
-class budget_setting_text : public simple_text_element_base {
+// the name of a line in a place where the .gui file has another text
+class budget_line_name_text : public budget_explained<simple_text_element_base> {
 public:
-	budget_line line = budget_line::poor_tax;
+	void on_update(sys::state& state) noexcept override {
+		set_text(state, budget_line_title(state, line));
+	}
+};
 
+// position of one slider, in percent; red if there is not enough money for it
+class budget_setting_text : public budget_explained<color_text_element> {
+public:
+	void refresh(sys::state& state) {
+		if(!projection)
+			return;
+		color = projection->is_paid(line) ? text::text_color::black : text::text_color::dark_red;
+		set_text(state, std::to_string(projection->settings[size_t(line)]) + "%");
+	}
+	void on_update(sys::state& state) noexcept override {
+		refresh(state);
+	}
 	message_result set(sys::state& state, Cyto::Any& payload) noexcept override {
 		if(payload.holds_type<budget_slider_signal>()) {
-			auto const signal = any_cast<budget_slider_signal>(payload);
-			if(signal.line == line)
-				set_text(state, std::to_string(signal.setting) + "%");
+			refresh(state);
 			return message_result::consumed;
 		}
 		return message_result::unseen;
@@ -589,11 +775,11 @@ public:
 	budget_projection const* projection = nullptr;
 	uint32_t lines = 0;
 	budget_amount_style style = budget_amount_style::income;
-	bool colored = true;
+	bool hidden_if_empty = false;
 
 	float line_amount(budget_line line) const {
 		auto const value = projection->current[size_t(line)];
-		return style == budget_amount_style::balance && budget_line_is_expense(line) ? -value : value;
+		return style == budget_amount_style::balance && budget_line_is_in(line, budget_expense_lines) ? -value : value;
 	}
 
 	void refresh(sys::state& state) {
@@ -601,15 +787,15 @@ public:
 			return;
 		float total = 0.0f;
 		for(size_t i = 0; i < budget_line_count; ++i) {
-			if((lines & budget_line_bit(budget_line(i))) != 0)
+			if(budget_line_is_in(budget_line(i), lines))
 				total += line_amount(budget_line(i));
 		}
 		auto const gain = style == budget_amount_style::expense ? -total : total;
-		if(!colored || std::abs(gain) < 0.005f)
+		if(std::abs(gain) < 0.005f)
 			color = text::text_color::black;
 		else
 			color = gain > 0.0f ? text::text_color::dark_green : text::text_color::dark_red;
-		set_text(state, text::format_money(total));
+		set_text(state, hidden_if_empty && std::abs(gain) < 0.005f ? std::string() : text::format_money(total));
 	}
 
 	void on_update(sys::state& state) noexcept override {
@@ -617,8 +803,7 @@ public:
 	}
 	message_result set(sys::state& state, Cyto::Any& payload) noexcept override {
 		if(payload.holds_type<budget_slider_signal>()) {
-			if((lines & budget_line_bit(any_cast<budget_slider_signal>(payload).line)) != 0)
-				refresh(state);
+			refresh(state);
 			return message_result::consumed;
 		}
 		return message_result::unseen;
@@ -632,10 +817,10 @@ public:
 			return;
 		for(size_t i = 0; i < budget_line_count; ++i) {
 			auto const line = budget_line(i);
-			if((lines & budget_line_bit(line)) == 0)
+			if(!budget_line_is_in(line, lines))
 				continue;
 			auto const amount = line_amount(line);
-			if(std::abs(amount) < 0.005f && lines != budget_line_bit(line))
+			if(std::abs(amount) < 0.005f && lines != budget_line_bit(line) && projection->is_paid(line))
 				continue;
 			auto const gain = style == budget_amount_style::expense ? -amount : amount;
 			auto box = text::open_layout_box(contents, 0);
@@ -643,8 +828,75 @@ public:
 			text::add_space_to_layout_box(state, contents, box);
 			text::add_to_layout_box(state, contents, box, text::format_money(amount),
 				gain < 0.0f ? text::text_color::red : text::text_color::green);
+			if(!projection->is_paid(line)) {
+				text::add_space_to_layout_box(state, contents, box);
+				text::add_to_layout_box(state, contents, box, "(only " + text::format_percentage(projection->paid_part(line), 0) + " of "
+					+ text::format_money(projection->wanted[i]) + ")", text::text_color::orange);
+			}
 			text::close_layout_box(contents, box);
 		}
+	}
+};
+
+// one sentence that says whether there is enough money for everything
+class budget_status_text : public color_text_element {
+public:
+	budget_projection const* projection = nullptr;
+
+	void refresh(sys::state& state) {
+		if(!projection)
+			return;
+		auto const whole_percentage = [](float value) { return text::format_percentage(value, 0); };
+		auto const& paid = projection->paid;
+		auto const balance = projection->balance();
+		auto const borrowed = projection->borrowed();
+
+		color = text::text_color::dark_red;
+		if(paid.administration < budget_fully_paid) {
+			set_text(state, "The administration gets only " + whole_percentage(paid.administration) + ", the rest nothing.");
+		} else if(paid.forces < budget_fully_paid) {
+			set_text(state, "Army and navy get only " + whole_percentage(paid.forces) + ", the rest nothing.");
+		} else if(paid.others < budget_fully_paid) {
+			set_text(state, "Army and navy are paid, but only " + whole_percentage(paid.others) + " of the rest.");
+		} else if(borrowed >= 0.005f) {
+			set_text(state, text::format_money(borrowed) + " a day are borrowed to pay everything.");
+		} else if(balance <= -0.005f) {
+			auto const days = int32_t(std::min(projection->treasury / -balance, 99999.0f));
+			color = days < 365 ? text::text_color::dark_red : text::text_color::black;
+			set_text(state, "Everything is paid. The treasury lasts " + (days < 730 ? std::to_string(days) + " days." : std::to_string(days / 365) + " years."));
+		} else {
+			color = text::text_color::dark_green;
+			set_text(state, projection->debt > 0.005f ? "Everything is paid. The rest pays the debt back." : "Everything is paid.");
+		}
+	}
+	void on_update(sys::state& state) noexcept override {
+		refresh(state);
+	}
+	message_result set(sys::state& state, Cyto::Any& payload) noexcept override {
+		if(payload.holds_type<budget_slider_signal>()) {
+			refresh(state);
+			return message_result::consumed;
+		}
+		return message_result::unseen;
+	}
+	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
+		return tooltip_behavior::variable_tooltip;
+	}
+	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
+		if(!projection)
+			return;
+		add_budget_text(state, contents, "The income of the day goes to the treasury, and the expenses are paid from it. What is not spent stays there.");
+		add_budget_text(state, contents, "If the treasury is not enough, this is the order in which they are paid:");
+		auto const add_group = [&](std::string const& name, float part) {
+			auto box = text::open_layout_box(contents, 15);
+			text::add_to_layout_box(state, contents, box, name);
+			text::add_space_to_layout_box(state, contents, box);
+			text::add_to_layout_box(state, contents, box, text::format_percentage(part, 0), part < budget_fully_paid ? text::text_color::red : text::text_color::green);
+			text::close_layout_box(contents, box);
+		};
+		add_group("1. Administration:", projection->paid.administration);
+		add_group("2. Army, navy and the pay of the soldiers:", projection->paid.forces);
+		add_group("3. Everything else, in equal parts:", projection->paid.others);
 	}
 };
 
@@ -947,13 +1199,18 @@ public:
 	}
 };
 
-class budget_debt_checkbox : public button_element_base {
+inline bool budget_is_bankrupt(sys::state& state, dcon::nation_id n) {
+	auto const until = state.world.nation_get_bankrupt_until(n);
+	return until && state.current_date < until;
+}
+
+// In this game the missing money is borrowed and paid back automatically: the button of the original window allows it or not
+class budget_loans_button : public button_element_base {
 public:
 	void on_update(sys::state& state) noexcept override {
 		auto const n = state.local_player_nation;
-		auto const bankrupt_until = state.world.nation_get_bankrupt_until(n);
-		frame = state.world.nation_get_is_debt_spending(n) ? 1 : 0;
-		disabled = (bankrupt_until && state.current_date < bankrupt_until) || economy::max_loan(state, n) <= 0.0f;
+		disabled = budget_is_bankrupt(state, n) || economy::max_loan(state, n) <= 0.0f;
+		set_button_text(state, state.world.nation_get_is_debt_spending(n) ? "Stop Loans" : "Allow Loans");
 	}
 	void button_action(sys::state& state) noexcept override {
 		command::enable_debt(state, state.local_player_nation, !state.world.nation_get_is_debt_spending(state.local_player_nation));
@@ -963,18 +1220,34 @@ public:
 	}
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
 		auto const n = state.local_player_nation;
-		auto const bankrupt_until = state.world.nation_get_bankrupt_until(n);
-		if(bankrupt_until && state.current_date < bankrupt_until) {
-			text::add_line(state, contents, "alice_currently_bankrupt", text::variable_type::x, bankrupt_until);
-		} else if(economy::max_loan(state, n) <= 0.0f) {
-			text::add_line(state, contents, "alice_no_loans_possible");
-		} else {
-			text::add_line(state, contents, "alice_debt_spending");
-			text::add_line_break_to_layout(state, contents);
-			text::add_line(state, contents, "alice_loan_size", text::variable_type::x, text::fp_currency{ economy::max_loan(state, n) });
-			text::add_line(state, contents, "alice_loan_size_mod", text::variable_type::x,
-				text::fp_percentage_one_place{ state.world.nation_get_modifier_values(n, sys::national_mod_offsets::max_loan_modifier) });
+		if(budget_is_bankrupt(state, n)) {
+			text::add_line(state, contents, "alice_currently_bankrupt", text::variable_type::x, state.world.nation_get_bankrupt_until(n));
+			return;
 		}
+		if(economy::max_loan(state, n) <= 0.0f) {
+			text::add_line(state, contents, "alice_no_loans_possible");
+			return;
+		}
+		auto const rate = std::max(0.01f, (state.world.nation_get_modifier_values(n, sys::national_mod_offsets::loan_interest) + 1.0f) * state.defines.loan_base_interest);
+		add_budget_text(state, contents, state.world.nation_get_is_debt_spending(n) ? "Loans are allowed." : "Loans are not allowed.", text::text_color::yellow);
+		add_budget_text(state, contents, "If they are allowed, the money that is missing for your expenses is borrowed every day. The debt is paid back every day with the money that is left.");
+		add_budget_text(state, contents, "You can owe up to " + text::format_money(economy::max_loan(state, n)) + ". The interest is " + text::format_percentage(rate, 1)
+			+ " of the debt a month. If you cannot pay it and the debt is above the limit, you go bankrupt.");
+	}
+};
+
+// what the button of the loans means at the moment
+class budget_loans_text : public simple_text_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		auto const n = state.local_player_nation;
+		auto const limit = economy::max_loan(state, n);
+		if(budget_is_bankrupt(state, n) || limit <= 0.0f)
+			set_text(state, "Nobody lends us money now.");
+		else if(state.world.nation_get_is_debt_spending(n))
+			set_text(state, "Missing money is borrowed, up to " + text::format_money(limit) + ".");
+		else
+			set_text(state, "Missing money is not borrowed.");
 	}
 };
 
@@ -984,6 +1257,8 @@ class budget_window : public window_element_base {
 	dcon::gui_def_id percentage_definition;
 	dcon::gui_def_id header_definition;
 	dcon::gui_def_id tariff_slider_definition;
+	dcon::gui_def_id small_text_definition;
+	dcon::gui_def_id small_right_text_definition;
 
 	template<typename T>
 	static void place(T& element, int16_t x, int16_t y) {
@@ -1020,8 +1295,9 @@ class budget_window : public window_element_base {
 	}
 
 	template<class element_type>
-	static std::unique_ptr<budget_explained<element_type>> make_explained(sys::state& state, dcon::gui_def_id id, budget_line line) {
+	std::unique_ptr<budget_explained<element_type>> make_explained(sys::state& state, dcon::gui_def_id id, budget_line line) {
 		auto ptr = make_element_by_type<budget_explained<element_type>>(state, id);
+		ptr->projection = &projection;
 		ptr->line = line;
 		return ptr;
 	}
@@ -1030,6 +1306,7 @@ class budget_window : public window_element_base {
 		if(!percentage_definition)
 			return;
 		auto ptr = make_element_by_type<budget_setting_text>(state, percentage_definition);
+		ptr->projection = &projection;
 		ptr->line = line;
 		place(*ptr, x, y);
 		ptr->base_data.size.x = width;
@@ -1044,33 +1321,6 @@ class budget_window : public window_element_base {
 		ptr->base_data.data.text.txt = state.lookup_key(budget_line_name(line));
 		ptr->on_reset_text(state);
 		add_child_to_front(std::move(ptr));
-	}
-
-	// expenses that did not exist in the original game
-	template<budget_line Line>
-	void add_expense_row(sys::state& state, std::string_view label_name, std::string_view slider_name, std::string_view value_name, int16_t y) {
-		auto label = make_element_by_type<budget_explained<simple_text_element_base>>(state, label_name);
-		auto slider = make_element_by_type<budget_slider<Line>>(state, slider_name);
-		auto value = make_element_by_type<budget_amount_text>(state, value_name);
-		if(!label || !slider || !value)
-			return;
-		label->line = Line;
-		place(*label, 38, y);
-		add_child_to_front(std::move(label));
-
-		slider->projection = &projection;
-		slider->set_track_width(150);
-		place(*slider, 228, y);
-		add_child_to_front(std::move(slider));
-
-		add_percentage(state, Line, 184, y, 40);
-
-		value->projection = &projection;
-		value->style = budget_amount_style::expense;
-		value->lines = budget_line_bit(Line);
-		place(*value, 412, y);
-		value->base_data.size.x = 66;
-		add_child_to_front(std::move(value));
 	}
 
 public:
@@ -1095,18 +1345,33 @@ public:
 		add_percentage(state, budget_line::tariffs_export, 862, 499, 37);
 		if(tariff_slider_definition) {
 			auto ptr = make_slider<budget_line::tariffs_export>(state, tariff_slider_definition);
-			ptr->set_track_width(100);
+			ptr->set_width(140);
 			place(*ptr, 729, 498);
 			add_child_to_front(std::move(ptr));
 		}
 
-		{
-			auto ptr = make_element_by_type<budget_debt_checkbox>(state, "alice_debt_checkbox");
-			if(ptr)
-				add_child_to_front(std::move(ptr));
+		// the row of the subsidies to the industry, which do not exist in this game
+		add_percentage(state, budget_line::domestic_investment, 868, 49, 37);
+		if(auto ptr = make_element_by_type<budget_slider<budget_line::domestic_investment>>(state, "alice_domestic_investment_slider")) {
+			ptr->projection = &projection;
+			ptr->set_width(153);
+			place(*ptr, 722, 49);
+			add_child_to_front(std::move(ptr));
 		}
-		add_expense_row<budget_line::domestic_investment>(state, "alice_domestic_investment_label", "alice_domestic_investment_slider", "alice_domestic_investment_value", 447);
-		add_expense_row<budget_line::overseas>(state, "alice_overseas_maintenance_label", "alice_overseas_maintenance_slider", "alice_overseas_maintenance_value", 591);
+
+		if(small_right_text_definition) { // under the name of the balance
+			auto ptr = make_element_by_type<budget_status_text>(state, small_right_text_definition);
+			ptr->projection = &projection;
+			place(*ptr, 512, 603);
+			ptr->base_data.size.x = 290;
+			add_child_to_front(std::move(ptr));
+		}
+		if(small_text_definition) { // beside the button of the loans
+			auto ptr = make_element_by_type<budget_loans_text>(state, small_text_definition);
+			place(*ptr, 250, 593);
+			ptr->base_data.size.x = 236;
+			add_child_to_front(std::move(ptr));
+		}
 
 		set_visible(state, false);
 	}
@@ -1114,6 +1379,7 @@ public:
 	// runs before the updates of the elements in the window
 	void on_update(sys::state& state) noexcept override {
 		projection.update(state, state.local_player_nation);
+		projection.update_welfare(state, state.local_player_nation);
 	}
 
 	std::unique_ptr<element_base> make_child(sys::state& state, std::string_view name, dcon::gui_def_id id) noexcept override {
@@ -1147,6 +1413,8 @@ public:
 			return make_explained<image_element_base>(state, id, budget_line::middle_tax);
 		} else if(name == "icon_2") {
 			return make_explained<image_element_base>(state, id, budget_line::rich_tax);
+		} else if(name == "icon_6") {
+			return make_explained<image_element_base>(state, id, budget_line::domestic_investment);
 		} else if(name == "icon_7") {
 			return make_explained<image_element_base>(state, id, budget_line::education);
 		} else if(name == "icon_8") {
@@ -1155,7 +1423,13 @@ public:
 			return make_explained<image_element_base>(state, id, budget_line::social);
 		} else if(name == "icon_10") {
 			return make_explained<image_element_base>(state, id, budget_line::military);
+		} else if(name == "ind_sub_desc") {
+			auto ptr = make_element_by_type<budget_line_name_text>(state, id);
+			ptr->projection = &projection;
+			ptr->line = budget_line::domestic_investment;
+			return ptr;
 		} else if(name == "mil_cost_desc") {
+			small_text_definition = id;
 			auto ptr = make_element_by_type<simple_text_element_base>(state, id);
 			ptr->base_data.position.x += 6; // it would touch the name of the line
 			return ptr;
@@ -1192,7 +1466,7 @@ public:
 		} else if(name == "tariff_slider") {
 			tariff_slider_definition = id;
 			auto ptr = make_slider<budget_line::tariffs_import>(state, id);
-			ptr->set_track_width(100);
+			ptr->set_width(140);
 			place(*ptr, 555, 498);
 			return ptr;
 		} else if(name == "tax_0_inc") {
@@ -1206,12 +1480,15 @@ public:
 		} else if(name == "total_inc") {
 			return make_amount(state, id, budget_amount_style::income, budget_income_lines);
 		} else if(name == "ind_sub_val") {
-			return make_wide_amount(state, id, budget_amount_style::expense, budget_line_bit(budget_line::subsidies));
+			return make_wide_amount(state, id, budget_amount_style::expense, budget_line_bit(budget_line::domestic_investment));
 		} else if(name == "nat_stock_val") { // goods for the reserves
-			return make_amount(state, id, budget_amount_style::expense, budget_line_bit(budget_line::stockpile_filling));
+			auto ptr = make_amount(state, id, budget_amount_style::expense, budget_line_bit(budget_line::stockpile_filling));
+			ptr->hidden_if_empty = true;
+			return ptr;
 		} else if(name == "nat_stock_est") {
-			return make_amount(state, id, budget_amount_style::expense, budget_line_mask(budget_line::army, budget_line::navy, budget_line::construction));
+			return make_wide_amount(state, id, budget_amount_style::expense, budget_stockpile_lines);
 		} else if(name == "mil_cost_val") {
+			small_right_text_definition = id;
 			return make_amount(state, id, budget_amount_style::expense, budget_line_mask(budget_line::army, budget_line::navy));
 		} else if(name == "overseas_cost_val") {
 			return make_amount(state, id, budget_amount_style::expense, budget_line_bit(budget_line::overseas));
@@ -1226,12 +1503,16 @@ public:
 		} else if(name == "total_exp") {
 			return make_amount(state, id, budget_amount_style::expense, budget_expense_lines);
 		} else if(name == "tariff_val") {
-			return make_amount(state, id, budget_amount_style::income, budget_line_mask(budget_line::tariffs_import, budget_line::tariffs_export));
+			return make_amount(state, id, budget_amount_style::income, budget_tariff_lines);
 		} else if(name == "diplomatic_balance") {
 			auto ptr = make_element_by_type<budget_diplomatic_balance_text>(state, id);
 			ptr->projection = &projection;
 			ptr->style = budget_amount_style::balance;
 			ptr->lines = budget_line_bit(budget_line::diplomatic_balance);
+			return ptr;
+		} else if(name == "balance_desc") {
+			auto ptr = make_element_by_type<simple_text_element_base>(state, id);
+			place(*ptr, 608, 579); // leaves room for the sentence below it
 			return ptr;
 		} else if(name == "balance") {
 			return make_amount(state, id, budget_amount_style::balance, budget_all_lines);
@@ -1245,6 +1526,14 @@ public:
 			return make_element_by_type<nation_budget_debt_text>(state, id);
 		} else if(name == "interest_val") {
 			return make_element_by_type<nation_budget_interest_text>(state, id);
+		} else if(name == "takenloans_text") { // title of the list: there are no loans to other countries
+			auto ptr = make_element_by_type<simple_text_element_base>(state, id);
+			ptr->base_data.position.x = 198;
+			ptr->base_data.size.x = 293;
+			ptr->on_reset_text(state);
+			return ptr;
+		} else if(name == "take_loan") {
+			return make_element_by_type<budget_loans_button>(state, id);
 		} else if(name == "chart_debt") {
 			return make_element_by_type<budget_debt_piechart>(state, id);
 		} else if(name == "debt_listbox") {
@@ -1267,8 +1556,8 @@ public:
 		} else if(name == "tariffs") {
 			header_definition = id;
 			return make_element_by_type<invisible_element>(state, id);
-		} else if(name == "tariff_mid" || name == "tab_takenloans" || name == "tab_givenloans" || name == "takenloans_text"
-			|| name == "givenloans_text" || name == "take_loan" || name == "repay_loan" || name == "gunboat_alert") {
+		} else if(name == "tariff_mid" || name == "tab_takenloans" || name == "tab_givenloans" || name == "givenloans_text"
+			|| name == "repay_loan" || name == "gunboat_alert") {
 			return make_element_by_type<invisible_element>(state, id);
 		} else {
 			return nullptr;
