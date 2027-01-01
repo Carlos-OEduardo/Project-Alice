@@ -439,10 +439,11 @@ private:
 	void recalculate() {
 		constexpr auto income_lines = budget_all_lines & ~budget_expense_lines;
 		apply_sliders(income_lines);
-		auto const service_cost = std::max(0.0f, sum(wanted, income_lines) + income_correction) * economy::player_service_share;
+		auto const income = std::max(0.0f, sum(wanted, income_lines) + income_correction);
 		for(size_t i = 0; i < budget_line_count; ++i) {
 			if(budget_line_is_in(budget_line(i), budget_service_lines))
-				full[i] = budget_line_is_in(budget_line(i), services) ? service_cost : 0.0f;
+				full[i] = !budget_line_is_in(budget_line(i), services) ? 0.0f
+					: income * (budget_line(i) == budget_line::administration ? economy::player_administration_share : economy::player_service_share);
 		}
 		apply_sliders(budget_expense_lines);
 
@@ -453,6 +454,10 @@ private:
 	}
 };
 
+inline std::string whole_percentage(float share) {
+	return std::to_string(int32_t(share * 100.0f + 0.5f)) + "%";
+}
+
 inline void add_budget_text(sys::state& state, text::columnar_layout& contents, std::string const& sentence, text::text_color color = text::text_color::white) {
 	auto box = text::open_layout_box(contents, 0);
 	text::add_to_layout_box(state, contents, box, sentence, color);
@@ -462,7 +467,6 @@ inline void add_budget_text(sys::state& state, text::columnar_layout& contents, 
 // what the money of a line is for, what it costs and what it does at the moment
 inline void describe_budget_line(sys::state& state, text::columnar_layout& contents, budget_projection const& projection, budget_line line) {
 	auto const n = state.local_player_nation;
-	auto const whole_percentage = [](float value) { return text::format_percentage(value, 0); };
 	add_budget_text(state, contents, std::string(budget_line_description(line)));
 
 	if(line == budget_line::social && projection.is_useless(line)) {
@@ -479,6 +483,8 @@ inline void describe_budget_line(sys::state& state, text::columnar_layout& conte
 			+ " of this tax reaches the treasury. It depends on your tax efficiency and on the control of your administration over the provinces.");
 	} else if(line == budget_line::administration) {
 		add_budget_text(state, contents, "They control " + whole_percentage(projection.controlled_population) + " of your population.");
+	} else if(line == budget_line::domestic_investment) {
+		add_budget_text(state, contents, "They have saved " + text::format_money(state.world.nation_get_private_investment(n)) + " to build with.");
 	} else if(line == budget_line::military) {
 		// the conditions of the POPs take this setting for the full pay
 		auto const full_effect = int32_t(100.0f / std::max(state.defines.alice_military_spending_trigger_div, 1.0f));
@@ -495,9 +501,11 @@ inline void describe_budget_line(sys::state& state, text::columnar_layout& conte
 
 	if(budget_line_is_in(line, budget_expense_lines) && size_t(line) < budget_slider_count) {
 		auto const highest = text::format_money(projection.full[size_t(line)]);
-		add_budget_text(state, contents, budget_line_is_in(line, budget_service_lines)
-			? "At 100% it costs a third of your daily income: " + highest + "."
-			: "At 100% it costs " + highest + " a day.");
+		add_budget_text(state, contents, line == budget_line::administration
+			? "At 100% it costs half of your daily income: " + highest + "."
+			: budget_line_is_in(line, budget_service_lines)
+				? "At 100% it costs a third of your daily income: " + highest + "."
+				: "At 100% it costs " + highest + " a day.");
 		if(!projection.is_paid(line)) {
 			add_budget_text(state, contents, "There is not enough money: only " + whole_percentage(projection.paid_part(line)) + " of it is paid.", text::text_color::red);
 		}
@@ -561,7 +569,7 @@ void describe_upkeep_goods(sys::state& state, text::columnar_layout& contents, d
 		auto const for_sale = value > 0.0f ? cost / value : 1.0f;
 		if(for_sale < budget_fully_paid) {
 			text::add_space_to_layout_box(state, contents, box);
-			text::add_to_layout_box(state, contents, box, text::format_percentage(for_sale, 0) + " for sale", for_sale < 0.5f ? text::text_color::red : text::text_color::orange);
+			text::add_to_layout_box(state, contents, box, whole_percentage(for_sale) + " for sale", for_sale < 0.5f ? text::text_color::red : text::text_color::orange);
 		}
 		text::close_layout_box(contents, box);
 	}
@@ -716,6 +724,7 @@ private:
 		if(projection)
 			projection->move_slider(Line, v);
 		send(state, parent, budget_slider_signal{ Line, v });
+		state.ui_state.last_tooltip = nullptr; // the tooltip shows the new setting at once
 	}
 };
 
@@ -830,7 +839,7 @@ public:
 				gain < 0.0f ? text::text_color::red : text::text_color::green);
 			if(!projection->is_paid(line)) {
 				text::add_space_to_layout_box(state, contents, box);
-				text::add_to_layout_box(state, contents, box, "(only " + text::format_percentage(projection->paid_part(line), 0) + " of "
+				text::add_to_layout_box(state, contents, box, "(only " + whole_percentage(projection->paid_part(line)) + " of "
 					+ text::format_money(projection->wanted[i]) + ")", text::text_color::orange);
 			}
 			text::close_layout_box(contents, box);
@@ -846,7 +855,6 @@ public:
 	void refresh(sys::state& state) {
 		if(!projection)
 			return;
-		auto const whole_percentage = [](float value) { return text::format_percentage(value, 0); };
 		auto const& paid = projection->paid;
 		auto const balance = projection->balance();
 		auto const borrowed = projection->borrowed();
@@ -891,7 +899,7 @@ public:
 			auto box = text::open_layout_box(contents, 15);
 			text::add_to_layout_box(state, contents, box, name);
 			text::add_space_to_layout_box(state, contents, box);
-			text::add_to_layout_box(state, contents, box, text::format_percentage(part, 0), part < budget_fully_paid ? text::text_color::red : text::text_color::green);
+			text::add_to_layout_box(state, contents, box, whole_percentage(part), part < budget_fully_paid ? text::text_color::red : text::text_color::green);
 			text::close_layout_box(contents, box);
 		};
 		add_group("1. Administration:", projection->paid.administration);
@@ -1251,6 +1259,14 @@ public:
 	}
 };
 
+// the general text of the debt looks for a treasury below zero, which does not exist in this game
+class budget_debt_text : public simple_text_element_base {
+public:
+	void on_update(sys::state& state) noexcept override {
+		set_text(state, text::format_money(state.world.nation_get_local_loan(state.local_player_nation)));
+	}
+};
+
 class budget_window : public window_element_base {
 	budget_projection projection;
 	// elements of the .gui file that are used as models for the additional ones
@@ -1523,7 +1539,7 @@ public:
 		} else if(name == "national_bank_val") {
 			return make_element_by_type<nation_budget_bank_text>(state, id);
 		} else if(name == "debt_val") {
-			return make_element_by_type<nation_budget_debt_text>(state, id);
+			return make_element_by_type<budget_debt_text>(state, id);
 		} else if(name == "interest_val") {
 			return make_element_by_type<nation_budget_interest_text>(state, id);
 		} else if(name == "takenloans_text") { // title of the list: there are no loans to other countries
