@@ -1,6 +1,7 @@
 #pragma once
 
 #include "commands.hpp"
+#include "economy.hpp"
 #include "gui_common_elements.hpp"
 #include "gui_element_types.hpp"
 #include "gui_unit_panel_subwindow.hpp"
@@ -1729,10 +1730,11 @@ public:
 			auto val = commodities.commodity_type[i];
 
 			max_supply += commodities.commodity_amounts[i];
-			actual_supply += commodities.commodity_amounts[i] * satisfaction * nations_commodity_spending * spending_level;
+			actual_supply += commodities.commodity_amounts[i] * satisfaction;
 		}
 
-		float median_supply = max_supply > 0.0f ? actual_supply / max_supply : 0.0f;
+		auto const paid_supply = nations_commodity_spending * spending_level;
+		float median_supply = economy::military_supplies(paid_supply, max_supply > 0.0f ? actual_supply / max_supply : 0.0f);
 
 		progress = median_supply;
 	}
@@ -1782,11 +1784,29 @@ public:
 			auto val = commodities.commodity_type[i];
 
 			max_supply += commodities.commodity_amounts[i];
-			actual_supply += commodities.commodity_amounts[i] * satisfaction * nations_commodity_spending * spending_level;
+			actual_supply += commodities.commodity_amounts[i] * satisfaction;
 		}
 
-		float median_supply = max_supply > 0.0f ? actual_supply / max_supply : 0.0f;
-		text::add_line(state, contents, "unit_current_supply", text::variable_type::val, int16_t(median_supply * 100.f));
+		auto const paid_supply = nations_commodity_spending * spending_level;
+		float median_supply = economy::military_supplies(paid_supply, max_supply > 0.0f ? actual_supply / max_supply : 0.0f);
+		{
+			auto box = text::open_layout_box(contents);
+			text::add_to_layout_box(state, contents, box, std::string_view{ "This unit gets " });
+			text::add_to_layout_box(state, contents, box, text::format_percentage(median_supply, 0), median_supply > 0.995f ? text::text_color::green : text::text_color::yellow);
+			text::add_to_layout_box(state, contents, box, std::string_view{ " of its supplies. The supplies decide how fast it recovers its organisation and replaces its losses." });
+			text::close_layout_box(contents, box);
+		}
+		if(paid_supply < 0.995f) {
+			auto box = text::open_layout_box(contents);
+			text::add_to_layout_box(state, contents, box, std::string_view{ "Paid by the budget: " });
+			text::add_to_layout_box(state, contents, box, text::format_percentage(paid_supply, 0), text::text_color::red);
+			text::close_layout_box(contents, box);
+		}
+		if(max_supply > 0.0f && actual_supply < 0.995f * max_supply) {
+			auto box = text::open_layout_box(contents);
+			text::add_to_layout_box(state, contents, box, std::string_view{ "Some goods are missing on the market. Paid units get at least half of their supplies without them." });
+			text::close_layout_box(contents, box);
+		}
 		text::add_line_break_to_layout(state, contents);
 		for(uint32_t i = 0; i < economy::commodity_set::set_size; ++i) {
 			if(commodities.commodity_type[i] && commodities.commodity_amounts[i] > 0) {

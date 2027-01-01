@@ -336,82 +336,12 @@ public:
 		return tooltip_behavior::variable_tooltip;
 	}
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
-		/*
-		// SCHOMBERT: A good portion of this is wrong because it is showing maximum values for some of these expense categories
-		// rather than my scaling them to what the actual spending settings are
-
-		auto nation_id = retrieve<dcon::nation_id>(state, parent);
-
-		text::substitution_map sub{};
-
-		auto total_income = economy::estimate_tax_income_by_strata(state, nation_id, culture::pop_strata::poor);
-		total_income += economy::estimate_tax_income_by_strata(state, nation_id, culture::pop_strata::middle);
-		total_income += economy::estimate_tax_income_by_strata(state, nation_id, culture::pop_strata::rich);
-		total_income += economy::estimate_gold_income(state, nation_id);
-
-		auto total_expense = economy::estimate_construction_spending(state, nation_id);
-		total_expense += economy::estimate_land_spending(state, nation_id);
-		total_expense += economy::estimate_naval_spending(state, nation_id);
-		total_expense += economy::estimate_social_spending(state, nation_id);
-		total_expense += economy::estimate_pop_payouts_by_income_type(state, nation_id, culture::income_type::education);
-		total_expense += economy::estimate_pop_payouts_by_income_type(state, nation_id, culture::income_type::administration);
-		total_expense += economy::estimate_pop_payouts_by_income_type(state, nation_id, culture::income_type::military);
-		total_expense += economy::interest_payment(state, nation_id);
-		total_expense += economy::estimate_subsidy_spending(state, nation_id);
-
-		text::add_to_substitution_map(sub, text::variable_type::yesterday,
-				text::fp_one_place{ nations::get_yesterday_income(state, nation_id) });
-		text::add_to_substitution_map(sub, text::variable_type::cash, text::fp_one_place{ nations::get_treasury(state, nation_id) });
-
 		{
-			auto box = text::open_layout_box(contents, 0);
-			text::localised_format_box(state, contents, box, std::string_view("topbar_funds"), sub); // $YESTERDAY && $CASH
-			text::close_layout_box(contents, box);
+			budget_projection projection;
+			projection.update(state, state.local_player_nation);
+			describe_budget(state, contents, projection);
+			text::add_line_break_to_layout(state, contents);
 		}
-		text::add_line_break_to_layout(state, contents);
-
-		text::add_line(state, contents, std::string_view("budget_total_income"), text::variable_type::val, text::fp_three_places{ total_income }); // $VAL
-		text::add_line(state, contents, std::string_view("taxes_poor"), text::variable_type::val, text::fp_one_place{ economy::estimate_tax_income_by_strata(state, nation_id, culture::pop_strata::poor) }); // $VAL
-		text::add_line(state, contents, std::string_view("taxes_middle"), text::variable_type::val,
-					text::fp_one_place{ economy::estimate_tax_income_by_strata(state, nation_id, culture::pop_strata::middle) }); // $VAL
-		text::add_line(state, contents, std::string_view("taxes_rich"), text::variable_type::val,
-				text::fp_one_place{ economy::estimate_tax_income_by_strata(state, nation_id, culture::pop_strata::rich) }); // $VAL
-		text::add_line(state, contents, std::string_view("tariffs_income"), text::variable_type::val,
-					text::fp_one_place{ economy::estimate_tariff_income(state, nation_id) }); // $VAL
-		text::add_line(state, contents, std::string_view("budget_exports")); // $VAL	TODO
-		text::add_line(state, contents, std::string_view("budget_gold"), text::variable_type::val, text::fp_one_place{ economy::estimate_gold_income(state, nation_id) }); // $VAL
-		text::add_line(state, contents, std::string_view("budget_total_expense"), text::variable_type::val,
-					text::fp_three_places{ -total_expense }); // $VAL TODO
-		text::add_line(state, contents, std::string_view("budget_expense_slider_education"),
-					text::variable_type::val,
-					text::fp_three_places{
-							-economy::estimate_pop_payouts_by_income_type(state, nation_id, culture::income_type::education) }); // $VAL
-		text::add_line(state, contents, std::string_view("budget_slider_administration"),
-					text::variable_type::val,
-					text::fp_three_places{
-							-economy::estimate_pop_payouts_by_income_type(state, nation_id, culture::income_type::administration) }); // $VAL
-		text::add_line(state, contents, std::string_view("budget_slider_social_spending"),
-					text::variable_type::val,
-					text::fp_three_places{
-							-economy::estimate_social_spending(state, nation_id) }); // $VAL - presumably loan payments == interest (?)
-		text::add_line(state, contents, std::string_view("budget_slider_military_spending"),
-				text::variable_type::val,
-				text::fp_two_places{
-						-economy::estimate_pop_payouts_by_income_type(state, nation_id, culture::income_type::military) }); // $VAL
-		text::add_line(state, contents, std::string_view("budget_interest"), text::variable_type::val,
-				text::fp_one_place{
-						-economy::interest_payment(state, nation_id) }); // $VAL - presumably loan payments == interest (?)
-		text::add_line(state, contents, std::string_view("budget_imports"), text::variable_type::val,
-				text::fp_one_place{ -economy::nation_total_imports(state,
-						nation_id) }); // $VAL - presumably nation_total_imports is for national stockpile (?)
-
-		text::add_line_break_to_layout(state, contents);
-
-		text::add_line(state, contents, std::string_view("topbar_projected_income"), text::variable_type::val,
-				text::fp_two_places{ economy::estimate_daily_income(state, nation_id) });
-
-		*/
-
 		{
 			text::substitution_map sub{};
 			text::add_to_substitution_map(sub, text::variable_type::x, text::fp_currency{ state.world.nation_get_private_investment(state.local_player_nation) });
@@ -1305,7 +1235,11 @@ class topbar_budget_warning : public image_element_base {
 public:
 	bool visible = false;
 	void on_update(sys::state& state) noexcept override {
-		visible = (state.world.nation_get_spending_level(state.local_player_nation) < 1.0f);
+		auto const n = state.local_player_nation;
+		auto paid = state.world.nation_get_spending_level(n);
+		if(economy::uses_player_budget(state, n))
+			paid = std::min(paid, state.world.nation_get_effective_construction_spending(n)); // the expenses that are paid last
+		visible = paid < budget_fully_paid;
 	}
 	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
 		if(visible)
