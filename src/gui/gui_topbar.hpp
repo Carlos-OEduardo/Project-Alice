@@ -1126,8 +1126,11 @@ public:
 	void on_update(sys::state& state) noexcept override {
 		auto const n = state.local_player_nation;
 		auto paid = state.world.nation_get_spending_level(n);
-		if(economy::uses_player_budget(state, n))
-			paid = std::min(paid, state.world.nation_get_effective_construction_spending(n)); // the expenses that are paid last
+		if(economy::uses_player_budget(state, n)) {
+			auto const soldiers_paid = state.world.nation_get_maximum_military_costs(n) + 2.0f; // see uses_player_budget
+			auto const others_paid = state.world.nation_get_effective_construction_spending(n); // the expenses that are paid last
+			paid = std::min(paid, std::min(soldiers_paid, others_paid));
+		}
 		visible = paid < budget_fully_paid;
 	}
 	void render(sys::state& state, int32_t x, int32_t y) noexcept override {
