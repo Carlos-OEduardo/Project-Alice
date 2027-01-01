@@ -625,6 +625,14 @@ class budget_slider : public scrollbar {
 public:
 	budget_projection* projection = nullptr;
 
+	void on_create(sys::state& state) noexcept override {
+		scrollbar::on_create(state);
+		// a tooltip here would cover the percentage while the arrow is used
+		if(left)
+			left->has_explanation = false;
+		if(right)
+			right->has_explanation = false;
+	}
 	void on_value_change(sys::state& state, int32_t v) noexcept override {
 		announce(state, v);
 	}
@@ -660,6 +668,12 @@ public:
 			announce(state, stored_value);
 	}
 
+	void tooltip_position(sys::state& state, int32_t x, int32_t y, int32_t& ident, urect& subrect) noexcept override {
+		scrollbar::tooltip_position(state, x, y, ident, subrect);
+		// the percentage and the amount of a tax are below its slider: the tooltip begins after them
+		if constexpr(Line == budget_line::poor_tax || Line == budget_line::middle_tax || Line == budget_line::rich_tax)
+			subrect.size.y = 54;
+	}
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
 		return tooltip_behavior::variable_tooltip;
 	}
