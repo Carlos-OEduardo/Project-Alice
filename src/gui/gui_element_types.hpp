@@ -8,6 +8,7 @@
 #include "system_state.hpp"
 #include "text.hpp"
 #include "texture.hpp"
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <unordered_map>
@@ -991,49 +992,62 @@ protected:
 	}
 };
 
-class scrollbar_left : public button_element_base {
+// An arrow at one end of a slider. A click moves the slider by one step, and it keeps moving while the mouse button is held down.
+class scrollbar_arrow : public button_element_base {
+	static scrollbar_arrow* held;
+	std::chrono::steady_clock::time_point moved_until{};
+	float part_of_step = 0.0f;
+	int32_t held_step = 1;
+	bool moved_while_held = false;
+
+	void move(sys::state& state, int32_t distance) noexcept;
+	void move_once(sys::state& state, int32_t distance) noexcept;
 public:
+	int32_t direction = 1;
 	int32_t step_size = 1;
-	sound::audio_instance& get_click_sound(sys::state& state) noexcept override {
-		return sound::get_click_left_sound(state);
+	bool has_explanation = true;
+
+	~scrollbar_arrow() override;
+
+	// for the arrow under a pressed mouse button: what happens in every frame, and when the button goes up
+	static void move_held(sys::state& state) noexcept;
+	static void release_held(sys::state& state) noexcept;
+	bool is_held() const noexcept {
+		return held == this;
 	}
+
 	void button_action(sys::state& state) noexcept final;
 	void button_shift_action(sys::state& state) noexcept final;
 	void button_shift_right_action(sys::state& state) noexcept final;
-	message_result set(sys::state& state, Cyto::Any& payload) noexcept final;
+	message_result on_lbutton_down(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mods) noexcept final;
+	message_result on_lbutton_up(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mods, bool under_mouse) noexcept final;
 	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
+		return has_explanation ? tooltip_behavior::variable_tooltip : tooltip_behavior::no_tooltip;
 	}
 	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
 		auto box = text::open_layout_box(contents, 0);
 		text::substitution_map sub;
 		text::add_to_substitution_map(sub, text::variable_type::value, step_size);
 		text::add_to_substitution_map(sub, text::variable_type::x, step_size * 5);
-		text::localised_format_box(state, contents, box, std::string_view("alice_slider_controls"), sub);
+		text::localised_format_box(state, contents, box, std::string_view(direction > 0 ? "alice_slider_controls" : "alice_slider_controls_2"), sub);
 		text::close_layout_box(contents, box);
 	}
 };
 
-class scrollbar_right : public button_element_base {
+class scrollbar_left : public scrollbar_arrow {
 public:
-	int32_t step_size = 1;
+	scrollbar_left() {
+		direction = -1;
+	}
+	sound::audio_instance& get_click_sound(sys::state& state) noexcept override {
+		return sound::get_click_left_sound(state);
+	}
+};
+
+class scrollbar_right : public scrollbar_arrow {
+public:
 	sound::audio_instance& get_click_sound(sys::state& state) noexcept override {
 		return sound::get_click_right_sound(state);
-	}
-	void button_action(sys::state& state) noexcept final;
-	void button_shift_action(sys::state& state) noexcept final;
-	void button_shift_right_action(sys::state& state) noexcept final;
-	message_result set(sys::state& state, Cyto::Any& payload) noexcept final;
-	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
-	}
-	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
-		auto box = text::open_layout_box(contents, 0);
-		text::substitution_map sub;
-		text::add_to_substitution_map(sub, text::variable_type::value, step_size);
-		text::add_to_substitution_map(sub, text::variable_type::x, step_size * 5);
-		text::localised_format_box(state, contents, box, std::string_view("alice_slider_controls_2"), sub);
-		text::close_layout_box(contents, box);
 	}
 };
 
@@ -1082,6 +1096,7 @@ struct value_change {
 };
 
 class scrollbar : public container_base {
+	void set_raw_value(sys::state& state, int32_t v);
 
 protected:
 	scrollbar_left* left = nullptr;
@@ -1098,8 +1113,13 @@ public:
 	scrollbar_track* track = nullptr;
 	virtual void on_value_change(sys::state& state, int32_t v) noexcept { }
 
+	// these two do nothing while an arrow of this slider is held down
 	void update_raw_value(sys::state& state, int32_t v);
 	void update_scaled_value(sys::state& state, float v);
+	bool is_held() const noexcept;
+
+	// for a horizontal slider: makes it shorter or longer than in the .gui file
+	void set_width(int32_t total_width) noexcept;
 
 	float scaled_value() const;
 	int32_t raw_value() const;

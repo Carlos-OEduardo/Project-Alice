@@ -27,38 +27,42 @@ void show_main_menu_nation_basic(sys::state& state) {
 	}
 }
 
-uint32_t get_ui_scale_index(float current_scale) {
-	for(uint32_t i = 0; i < sys::ui_scales_count; ++i) {
-		if(current_scale <= sys::ui_scales[i])
-			return i;
-	}
-	return uint32_t(sys::ui_scales_count - 1);
-}
-
-void ui_scale_left::button_action(sys::state& state) noexcept {
-	auto scale_index = get_ui_scale_index(state.user_settings.ui_scale);
-	if(scale_index > 0) {
-		state.update_ui_scale(sys::ui_scales[scale_index - 1]);
-		send(state, parent, notify_setting_update{});
-	}
-}
-void ui_scale_left::on_update(sys::state& state) noexcept {
-	auto scale_index = get_ui_scale_index(state.user_settings.ui_scale);
-	disabled = (scale_index == 0);
-}
-void ui_scale_right::button_action(sys::state& state) noexcept {
-	auto scale_index = get_ui_scale_index(state.user_settings.ui_scale);
-	if(scale_index < uint32_t(sys::ui_scales_count - 1)) {
-		state.update_ui_scale(sys::ui_scales[scale_index + 1]);
-		send(state, parent, notify_setting_update{});
-	}
-}
-void ui_scale_right::on_update(sys::state& state) noexcept {
-	auto scale_index = get_ui_scale_index(state.user_settings.ui_scale);
-	disabled = (scale_index >= uint32_t(sys::ui_scales_count - 1));
+void ui_scale_display::show(sys::state& state, float scale) noexcept {
+	set_text(state, text::format_float(scale, 2));
 }
 void ui_scale_display::on_update(sys::state& state) noexcept {
-	set_text(state, text::format_float(state.user_settings.ui_scale, 2));
+	show(state, state.user_settings.ui_scale);
+}
+
+namespace {
+constexpr float steps_per_ui_scale = 20.0f; // 0.05 each
+constexpr int32_t smallest_ui_scale = 10; // 0.50
+constexpr int32_t largest_ui_scale = 60; // 3.00
+}
+
+void ui_scale_slider::on_create(sys::state& state) noexcept {
+	scrollbar::on_create(state);
+	change_settings(state, mutable_scrollbar_settings{ smallest_ui_scale, largest_ui_scale, 0, 0, false });
+	if(left)
+		left->has_explanation = false;
+	if(right)
+		right->has_explanation = false;
+}
+void ui_scale_slider::on_value_change(sys::state& state, int32_t v) noexcept {
+	if(display)
+		display->show(state, float(v) / steps_per_ui_scale);
+}
+// also called after a click on one of the arrows
+void ui_scale_slider::on_drag_finish(sys::state& state) noexcept {
+	auto const scale = float(raw_value()) / steps_per_ui_scale;
+	if(scale != state.user_settings.ui_scale) {
+		state.update_ui_scale(scale);
+		send(state, parent, notify_setting_update{});
+	}
+}
+void ui_scale_slider::on_update(sys::state& state) noexcept {
+	if(state.ui_state.drag_target != slider)
+		update_raw_value(state, int32_t(state.user_settings.ui_scale * steps_per_ui_scale + 0.5f));
 }
 
 void autosave_left::button_action(sys::state& state) noexcept {

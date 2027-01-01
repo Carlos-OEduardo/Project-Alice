@@ -5,17 +5,20 @@
 
 namespace ui {
 
-class ui_scale_left : public button_element_base {
-public:
-	void button_action(sys::state& state) noexcept override;
-	void on_update(sys::state& state) noexcept override;
-};
-class ui_scale_right : public button_element_base {
-public:
-	void button_action(sys::state& state) noexcept override;
-	void on_update(sys::state& state) noexcept override;
-};
 class ui_scale_display : public simple_text_element_base {
+public:
+	void show(sys::state& state, float scale) noexcept;
+	void on_update(sys::state& state) noexcept override;
+};
+// The interface gets its new size when the slider is released. Until then only the number beside it changes: otherwise the slider would
+// move away from the mouse.
+class ui_scale_slider : public scrollbar {
+public:
+	ui_scale_display* display = nullptr;
+
+	void on_create(sys::state& state) noexcept override;
+	void on_value_change(sys::state& state, int32_t v) noexcept override;
+	void on_drag_finish(sys::state& state) noexcept override;
 	void on_update(sys::state& state) noexcept override;
 };
 
@@ -308,6 +311,7 @@ class music_player_display : public simple_text_element_base {
 struct notify_setting_update { };
 
 class options_menu_window : public window_element_base {
+	ui_scale_display* scale_display = nullptr;
 	bool setting_changed = false;
 public:
 	void save_changes(sys::state& state) noexcept {
@@ -357,12 +361,28 @@ private:
 			return make_element_by_type<generic_close_button>(state, id);
 		} else if(name == "background") {
 			return make_element_by_type<draggable_target>(state, id);
+		} else if(name == "ui_scale_label") {
+			auto ptr = make_element_by_type<simple_text_element_base>(state, id);
+			ptr->base_data.size.x = 90;
+			ptr->on_reset_text(state);
+			return ptr;
 		} else if(name == "ui_scale_value") {
-			return make_element_by_type<ui_scale_display>(state, id);
+			auto ptr = make_element_by_type<ui_scale_display>(state, id);
+			ptr->base_data.position.x = 290;
+			ptr->base_data.size.x = 34;
+			scale_display = ptr.get();
+			return ptr;
 		} else if(name == "ui_scale_left") {
-			return make_element_by_type<ui_scale_left>(state, id);
+			// The layout files have two arrows here. A slider of the budget takes their place.
+			auto ptr = make_element_by_type<ui_scale_slider>(state, "alice_domestic_investment_slider");
+			if(ptr) {
+				ptr->display = scale_display;
+				ptr->base_data.position = xy_pair{ 150, 196 };
+				ptr->set_width(140);
+			}
+			return ptr;
 		} else if(name == "ui_scale_right") {
-			return make_element_by_type<ui_scale_right>(state, id);
+			return make_element_by_type<invisible_element>(state, id);
 		} else if(name == "window_mode_checkbox") {
 			return make_element_by_type<window_mode_checkbox>(state, id);
 		} else if(name == "projection_left") {

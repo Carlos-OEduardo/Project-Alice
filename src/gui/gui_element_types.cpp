@@ -3609,54 +3609,83 @@ std::unique_ptr<element_base> make_element_immediate(sys::state& state, dcon::gu
 	return nullptr;
 }
 
-void scrollbar_left::button_action(sys::state& state) noexcept {
-	send(state, parent, value_change{ -step_size, true, true });
-	if(parent) {
-		parent->impl_on_drag_finish(state);
-	}
-}
-void scrollbar_left::button_shift_action(sys::state& state) noexcept {
-	send(state, parent, value_change{ -step_size * 5, true, true });
-	if(parent) {
-		parent->impl_on_drag_finish(state);
-	}
-}
-void scrollbar_left::button_shift_right_action(sys::state& state) noexcept {
-	send(state, parent, value_change{ -step_size * 10000, true, true });
-	if(parent) {
-		parent->impl_on_drag_finish(state);
-	}
-}
-void scrollbar_right::button_action(sys::state& state) noexcept {
-	send(state, parent, value_change{ step_size, true, true });
-	if(parent) {
-		parent->impl_on_drag_finish(state);
-	}
-}
-void scrollbar_right::button_shift_action(sys::state& state) noexcept {
-	send(state, parent, value_change{ step_size * 5, true, true });
-	if(parent) {
-		parent->impl_on_drag_finish(state);
-	}
-}
-void scrollbar_right::button_shift_right_action(sys::state& state) noexcept {
-	send(state, parent, value_change{ step_size * 10000, true, true });
-	if(parent) {
-		parent->impl_on_drag_finish(state);
-	}
+scrollbar_arrow* scrollbar_arrow::held = nullptr;
+
+scrollbar_arrow::~scrollbar_arrow() {
+	if(held == this)
+		held = nullptr;
 }
 
-message_result scrollbar_right::set(sys::state& state, Cyto::Any& payload) noexcept {
-	if(payload.holds_type<scrollbar_settings>()) {
-		return message_result::consumed;
-	}
-	return message_result::unseen;
+void scrollbar_arrow::move(sys::state& state, int32_t distance) noexcept {
+	send(state, parent, value_change{ distance * direction, true, true });
 }
-message_result scrollbar_left::set(sys::state& state, Cyto::Any& payload) noexcept {
-	if(payload.holds_type<scrollbar_settings>()) {
-		return message_result::consumed;
+void scrollbar_arrow::move_once(sys::state& state, int32_t distance) noexcept {
+	move(state, distance);
+	if(parent) {
+		parent->impl_on_drag_finish(state);
 	}
-	return message_result::unseen;
+}
+void scrollbar_arrow::button_action(sys::state& state) noexcept {
+	move_once(state, step_size);
+}
+void scrollbar_arrow::button_shift_action(sys::state& state) noexcept {
+	move_once(state, step_size * 5);
+}
+void scrollbar_arrow::button_shift_right_action(sys::state& state) noexcept {
+	move_once(state, step_size * 10000);
+}
+
+message_result scrollbar_arrow::on_lbutton_down(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mods) noexcept {
+	if(!disabled) {
+		held = this;
+		// a short click does not last long enough to begin
+		moved_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+		part_of_step = 1.0f;
+		held_step = mods == sys::key_modifiers::modifiers_shift ? step_size * 5 : step_size;
+		moved_while_held = false;
+	}
+	return button_element_base::on_lbutton_down(state, x, y, mods);
+}
+message_result scrollbar_arrow::on_lbutton_up(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mods, bool under_mouse) noexcept {
+	// with the option to act when the button goes up, a click that has already moved the slider does not move it again
+	if(moved_while_held)
+		return message_result::consumed;
+	return button_element_base::on_lbutton_up(state, x, y, mods, under_mouse);
+}
+
+void scrollbar_arrow::move_held(sys::state& state) noexcept {
+	if(!held)
+		return;
+	if(held->disabled || !held->parent || !held->is_visible() || !held->parent->is_visible()) {
+		release_held(state);
+		return;
+	}
+
+	auto const now = std::chrono::steady_clock::now();
+	if(now <= held->moved_until)
+		return;
+	constexpr float longest_time = 0.1f; // the slider does not jump after a slow frame
+	auto const seconds = std::min(std::chrono::duration<float>(now - held->moved_until).count(), longest_time);
+	held->moved_until = now;
+
+	// a list moves by 25 rows in a second, and a slider goes from one end to the other in four seconds
+	auto const settings = retrieve<scrollbar_settings>(state, held->parent);
+	auto const steps_per_second = settings.vertical
+		? 25.0f
+		: std::max(float(settings.upper_value - settings.lower_value) / (4.0f * float(held->step_size)), 5.0f);
+	held->part_of_step += seconds * steps_per_second;
+	auto const steps = int32_t(held->part_of_step);
+	if(steps > 0) {
+		held->part_of_step -= float(steps);
+		held->moved_while_held = true;
+		held->move(state, steps * held->held_step);
+	}
+}
+void scrollbar_arrow::release_held(sys::state& state) noexcept {
+	auto const arrow = held;
+	held = nullptr;
+	if(arrow && arrow->moved_while_held && arrow->parent)
+		arrow->parent->impl_on_drag_finish(state);
 }
 
 message_result scrollbar_track::on_lbutton_down(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mods) noexcept {
@@ -3744,7 +3773,22 @@ void scrollbar_slider::on_drag(sys::state& state, int32_t oldx, int32_t oldy, in
 	parent->impl_get(state, adjustment_payload);
 }
 
+bool scrollbar::is_held() const noexcept {
+	return (left && left->is_held()) || (right && right->is_held());
+}
+void scrollbar::set_width(int32_t total_width) noexcept {
+	if(!track || !right || settings.vertical)
+		return;
+	settings.track_size = total_width - settings.buttons_size * 2;
+	track->base_data.size.x = int16_t(settings.track_size);
+	right->base_data.position.x = int16_t(settings.track_size + settings.buttons_size);
+	base_data.size.x = int16_t(total_width);
+}
 void scrollbar::update_raw_value(sys::state& state, int32_t v) {
+	if(!is_held())
+		set_raw_value(state, v);
+}
+void scrollbar::set_raw_value(sys::state& state, int32_t v) {
 	stored_value = settings.using_limits ? std::clamp(v, settings.lower_limit, settings.upper_limit) : std::clamp(v, settings.lower_value, settings.upper_value);
 
 	float percentage = float(stored_value - settings.lower_value) / float(settings.upper_value - settings.lower_value);
@@ -3803,7 +3847,7 @@ void scrollbar::change_settings(sys::state& state, mutable_scrollbar_settings co
 				left_limit->base_data.position.x = int16_t(offset + settings.buttons_size - 10);
 		}
 		if(stored_value < settings.lower_limit || stored_value > settings.upper_limit) {
-			update_raw_value(state, stored_value);
+			set_raw_value(state, stored_value);
 			//on_value_change(state, stored_value);
 		}
 	} else {
@@ -3812,7 +3856,7 @@ void scrollbar::change_settings(sys::state& state, mutable_scrollbar_settings co
 		if(left_limit)
 			left_limit->set_visible(state, false);
 		if(stored_value < settings.lower_value || stored_value > settings.upper_value) {
-			update_raw_value(state, stored_value);
+			set_raw_value(state, stored_value);
 			//on_value_change(state, stored_value);
 		}
 	}
@@ -3950,7 +3994,7 @@ message_result scrollbar::get(sys::state& state, Cyto::Any& payload) noexcept {
 			stored_value = adjustments.new_value;
 
 		if(adjustments.move_slider) {
-			update_raw_value(state, stored_value);
+			set_raw_value(state, stored_value);
 		} else {
 			stored_value = settings.using_limits ? std::clamp(stored_value, settings.lower_limit, settings.upper_limit)
 																					 : std::clamp(stored_value, settings.lower_value, settings.upper_value);
