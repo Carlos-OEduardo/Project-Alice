@@ -1354,7 +1354,7 @@ public:
 	void on_value_change(sys::state& state, int32_t v) noexcept final {
 		float a = std::pow(10.0f, float(v) * (6.0f / 2000.0f)) - 1.0f;
 		send(state, parent, stockpile_target_change{a});
-		if(state.ui_state.drag_target != slider)
+		if(state.ui_state.drag_target != slider && !is_held())
 			commit_changes(state);
 	}
 
@@ -1363,9 +1363,7 @@ public:
 		if(!com)
 			return;
 
-		if(state.ui_state.drag_target == slider) {
-			
-		} else {
+		if(state.ui_state.drag_target != slider && !is_held()) {
 			auto value = state.world.nation_get_stockpile_targets(state.local_player_nation, com);
 			auto a = std::log10(value + 1.0f);
 			auto b = a * (2000.0f / 6.0f);

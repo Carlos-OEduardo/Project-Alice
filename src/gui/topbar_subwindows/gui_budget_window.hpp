@@ -151,7 +151,7 @@ inline std::string_view budget_line_description(budget_line line) {
 	case budget_line::education:
 		return "Pays the schools. They raise the literacy of the POPs of your primary and accepted cultures. High spending also leads more POPs to become clergymen.";
 	case budget_line::administration:
-		return "Pays the officials of the state. They slowly extend its control over the provinces: you collect more taxes and tariffs, fight crime better and build at a lower cost. They are always paid first.";
+		return "Pays the officials of the state. They slowly extend its control over the provinces: you collect more taxes and tariffs, fight crime better and build at a lower cost. With less money, your taxes fall little by little. They are always paid first.";
 	case budget_line::social:
 		return "Pays the pensions and the unemployment benefits of your social reforms.";
 	case budget_line::military:
@@ -625,17 +625,6 @@ class budget_slider : public scrollbar {
 public:
 	budget_projection* projection = nullptr;
 
-	// makes the slider shorter than the one of the .gui file
-	void set_width(int16_t total_width) noexcept {
-		if(!track || !right)
-			return;
-		auto const width = int16_t(total_width - settings.buttons_size * 2);
-		track->base_data.size.x = width;
-		settings.track_size = width;
-		right->base_data.position.x = int16_t(width + settings.buttons_size);
-		base_data.size.x = int16_t(width + settings.buttons_size * 2);
-	}
-
 	void on_value_change(sys::state& state, int32_t v) noexcept override {
 		announce(state, v);
 	}
@@ -662,7 +651,7 @@ public:
 		limits.upper_limit = int32_t(budget_setting(highest, Line));
 		change_settings(state, limits);
 
-		if(state.ui_state.drag_target != slider) {
+		if(state.ui_state.drag_target != slider && !is_held()) {
 			auto present = current_budget_settings(state, n);
 			update_raw_value(state, int32_t(budget_setting(present, Line)));
 			sent_value = stored_value;
