@@ -1792,14 +1792,14 @@ public:
 		{
 			auto box = text::open_layout_box(contents);
 			text::add_to_layout_box(state, contents, box, std::string_view{ "This unit gets " });
-			text::add_to_layout_box(state, contents, box, text::format_percentage(median_supply, 0), median_supply > 0.995f ? text::text_color::green : text::text_color::yellow);
+			text::add_to_layout_box(state, contents, box, std::to_string(int32_t(median_supply * 100.0f + 0.5f)) + "%", median_supply > 0.995f ? text::text_color::green : text::text_color::yellow);
 			text::add_to_layout_box(state, contents, box, std::string_view{ " of its supplies. The supplies decide how fast it recovers its organisation and replaces its losses." });
 			text::close_layout_box(contents, box);
 		}
 		if(paid_supply < 0.995f) {
 			auto box = text::open_layout_box(contents);
 			text::add_to_layout_box(state, contents, box, std::string_view{ "Paid by the budget: " });
-			text::add_to_layout_box(state, contents, box, text::format_percentage(paid_supply, 0), text::text_color::red);
+			text::add_to_layout_box(state, contents, box, std::to_string(int32_t(paid_supply * 100.0f + 0.5f)) + "%", text::text_color::red);
 			text::close_layout_box(contents, box);
 		}
 		if(max_supply > 0.0f && actual_supply < 0.995f * max_supply) {
@@ -1815,15 +1815,14 @@ public:
 				float wanted_commodity = commodities.commodity_amounts[i];
 				float actual_commodity = commodities.commodity_amounts[i] * satisfaction * nations_commodity_spending * spending_level;
 
-				int32_t display_satisfaction = int32_t(satisfaction * 100);
-
-				if(satisfaction == 1 || satisfaction >= 0.95) {
-					text::add_line(state, contents, "unit_current_supply_high", text::variable_type::what, state.world.commodity_get_name(commodities.commodity_type[i]), text::variable_type::val, text::fp_three_places{ actual_commodity }, text::variable_type::value, text::fp_three_places{ wanted_commodity }, text::variable_type::total, display_satisfaction);
-				} else if (satisfaction < 0.95 && satisfaction >= 0.5) {
-					text::add_line(state, contents, "unit_current_supply_mid", text::variable_type::what, state.world.commodity_get_name(commodities.commodity_type[i]), text::variable_type::val, text::fp_three_places{ actual_commodity }, text::variable_type::value, text::fp_three_places{ wanted_commodity }, text::variable_type::total, display_satisfaction);
-				} else {
-					text::add_line(state, contents, "unit_current_supply_low", text::variable_type::what, state.world.commodity_get_name(commodities.commodity_type[i]), text::variable_type::val, text::fp_three_places{ actual_commodity }, text::variable_type::value, text::fp_three_places{ wanted_commodity }, text::variable_type::total, display_satisfaction);
-				}
+				auto const for_sale = int32_t(satisfaction * 100.0f + 0.5f);
+				auto box = text::open_layout_box(contents);
+				text::add_to_layout_box(state, contents, box, text::produce_simple_string(state, state.world.commodity_get_name(c)) + ": ");
+				text::add_to_layout_box(state, contents, box, text::format_float(actual_commodity, 3), text::text_color::yellow);
+				text::add_to_layout_box(state, contents, box, " of " + text::format_float(wanted_commodity, 3));
+				if(for_sale < 100)
+					text::add_to_layout_box(state, contents, box, " (" + std::to_string(for_sale) + "% for sale)", for_sale < 50 ? text::text_color::red : text::text_color::orange);
+				text::close_layout_box(contents, box);
 			}
 		}
 	}
