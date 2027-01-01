@@ -1088,17 +1088,7 @@ void state::render() { // called to render the frame may (and should) delay retu
 	}
 	ui_state.fps_timer += 1;
 
-	if(ui_state.scrollbar_timer > 500 * (ui_state.last_fps / 60)) {
-		ui_state.scrollbar_continuous_movement = true;
-		if(ui_state.left_mouse_hold_target != nullptr) {
-			Cyto::Any payload = ui::scrollbar_settings{};
-			ui_state.left_mouse_hold_target->impl_set(*this, payload);
-		}
-	}
-
-	if(ui_state.left_mouse_hold_target != nullptr) {
-		ui_state.scrollbar_timer += 1;
-	}
+	ui::scrollbar_arrow::move_held(*this);
 
 	current_scene.clean_up(*this);
 

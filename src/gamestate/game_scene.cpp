@@ -373,13 +373,7 @@ void on_lbutton_up_ui_click_hold_and_release(sys::state& state, int32_t x, int32
 			state.ui_state.under_mouse->impl_on_lbutton_up(state, rel_x, rel_y, mod, true);
 		} else if(!mouse_over_target && !state.drag_selecting) {
 			state.ui_state.left_mouse_hold_target->impl_on_lbutton_up(state, rel_x, rel_y, mod, false);
-			ui::element_base* temp_hold_target = state.ui_state.left_mouse_hold_target;
 			state.ui_state.left_mouse_hold_target = nullptr;
-			if(state.ui_state.scrollbar_continuous_movement) {
-				Cyto::Any payload = ui::scrollbar_settings{};
-				temp_hold_target->impl_set(state, payload);
-				state.ui_state.scrollbar_continuous_movement = false;
-			}
 		}
 	}
 }
@@ -492,7 +486,6 @@ void handle_drag_stop(sys::state& state, int32_t x, int32_t y, sys::key_modifier
 		std::abs(x - state.x_drag_start) <= int32_t(std::ceil(state.x_size * 0.0025))
 		&& std::abs(y - state.y_drag_start) <= int32_t(std::ceil(state.x_size * 0.0025));
 
-	state.ui_state.scrollbar_timer = 0;
 	if(state.ui_state.under_mouse != nullptr || !state.drag_selecting) {
 		state.drag_selecting = false;
 		if(state.ui_state.edit_target_internal == nullptr)
@@ -519,6 +512,7 @@ void handle_drag_stop(sys::state& state, int32_t x, int32_t y, sys::key_modifier
 
 void on_lbutton_up(sys::state& state, int32_t x, int32_t y, sys::key_modifiers mod) {
 	stop_dragging(state, x, y, mod);
+	ui::scrollbar_arrow::release_held(state);
 	if(state.user_settings.left_mouse_click_hold_and_release && state.ui_state.left_mouse_hold_target) {
 		on_lbutton_up_ui_click_hold_and_release(state, x, y, mod);
 	}
@@ -537,7 +531,6 @@ void on_lbutton_up(sys::state& state, int32_t x, int32_t y, sys::key_modifiers m
 		return;
 	}
 
-	state.ui_state.scrollbar_timer = 0;
 	handle_drag_stop(state, x, y, mod);
 }
 
