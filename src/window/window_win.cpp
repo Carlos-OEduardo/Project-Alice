@@ -5,6 +5,7 @@
 #include "resource.h"
 #include "system_state.hpp"
 #include "gui_element_base.hpp"
+#include "gui_element_types.hpp"
 
 #ifndef UNICODE
 #define UNICODE
@@ -179,6 +180,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
 	case WM_KILLFOCUS:
 		if(state->win_ptr->in_fullscreen)
 			SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOREDRAW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+		ui::scrollbar_arrow::release_held(*state);
 		state->ui_state.selecting_edit_text = ui::edit_selection_mode::none;
 		if(state->ui_state.edit_target_internal)
 			state->ui_state.edit_target_internal->set_cursor_visibility(*state, false);
