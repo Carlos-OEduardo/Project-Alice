@@ -3712,6 +3712,18 @@ void scrollbar_track::update_tooltip(sys::state& state, int32_t x, int32_t y, te
 	return opaque_element_base::update_tooltip(state, x, y, contents);
 }
 
+// the tooltip stays below the whole slider, and does not run after the mouse
+void scrollbar_track::tooltip_position(sys::state& state, int32_t x, int32_t y, int32_t& ident, urect& subrect) noexcept {
+	if(parent)
+		return parent->tooltip_position(state, x, y, ident, subrect);
+	return opaque_element_base::tooltip_position(state, x, y, ident, subrect);
+}
+void scrollbar_slider::tooltip_position(sys::state& state, int32_t x, int32_t y, int32_t& ident, urect& subrect) noexcept {
+	if(parent)
+		return parent->tooltip_position(state, x, y, ident, subrect);
+	return opaque_element_base::tooltip_position(state, x, y, ident, subrect);
+}
+
 // the slider covers a part of the track, so it has to explain itself as the track does
 tooltip_behavior scrollbar_slider::has_tooltip(sys::state& state) noexcept {
 	if(parent)
@@ -3957,7 +3969,9 @@ void scrollbar::on_create(sys::state& state) noexcept {
 			}
 			left->base_data.position.x = 0;
 			left->base_data.position.y = 0;
-			if(settings.vertical) {
+			if(settings.vertical) { // a list
+				left->has_explanation = false;
+				right->has_explanation = false;
 				track->base_data.position.y = int16_t(settings.buttons_size);
 				slider->base_data.position.y = int16_t(settings.buttons_size);
 				right->base_data.position.y = int16_t(settings.track_size + settings.buttons_size);

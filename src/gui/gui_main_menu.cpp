@@ -30,9 +30,6 @@ void show_main_menu_nation_basic(sys::state& state) {
 void ui_scale_display::show(sys::state& state, float scale) noexcept {
 	set_text(state, text::format_float(scale, 2));
 }
-void ui_scale_display::on_update(sys::state& state) noexcept {
-	show(state, state.user_settings.ui_scale);
-}
 
 namespace {
 constexpr float steps_per_ui_scale = 20.0f; // 0.05 each
@@ -61,8 +58,13 @@ void ui_scale_slider::on_drag_finish(sys::state& state) noexcept {
 	}
 }
 void ui_scale_slider::on_update(sys::state& state) noexcept {
-	if(state.ui_state.drag_target != slider)
-		update_raw_value(state, int32_t(state.user_settings.ui_scale * steps_per_ui_scale + 0.5f));
+	if(state.ui_state.drag_target == slider || is_held()) {
+		on_value_change(state, raw_value());
+		return;
+	}
+	update_raw_value(state, int32_t(state.user_settings.ui_scale * steps_per_ui_scale + 0.5f));
+	if(display)
+		display->show(state, state.user_settings.ui_scale);
 }
 
 void autosave_left::button_action(sys::state& state) noexcept {

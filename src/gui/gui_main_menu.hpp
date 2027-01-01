@@ -8,7 +8,6 @@ namespace ui {
 class ui_scale_display : public simple_text_element_base {
 public:
 	void show(sys::state& state, float scale) noexcept;
-	void on_update(sys::state& state) noexcept override;
 };
 // The interface gets its new size when the slider is released. Until then only the number beside it changes: otherwise the slider would
 // move away from the mouse.
@@ -312,6 +311,7 @@ struct notify_setting_update { };
 
 class options_menu_window : public window_element_base {
 	ui_scale_display* scale_display = nullptr;
+	ui_scale_slider* scale_slider = nullptr;
 	bool setting_changed = false;
 public:
 	void save_changes(sys::state& state) noexcept {
@@ -371,6 +371,8 @@ private:
 			ptr->base_data.position.x = 290;
 			ptr->base_data.size.x = 34;
 			scale_display = ptr.get();
+			if(scale_slider)
+				scale_slider->display = scale_display;
 			return ptr;
 		} else if(name == "ui_scale_left") {
 			// The layout files have two arrows here. A slider of the budget takes their place.
@@ -379,6 +381,7 @@ private:
 				ptr->display = scale_display;
 				ptr->base_data.position = xy_pair{ 150, 196 };
 				ptr->set_width(140);
+				scale_slider = ptr.get();
 			}
 			return ptr;
 		} else if(name == "ui_scale_right") {
