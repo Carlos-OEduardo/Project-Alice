@@ -674,13 +674,12 @@ struct figure_painter::implementation {
 	void draw_figure(figure_camera const& camera, figure const& f, float depth, float depth_range) {
 		auto const& c = costumes[f.costume];
 
-		// The camera is so high above the ground that it would see little more than helmets. So the figures lean back, and those that are not in the
-		// middle of the screen are turned half way towards the camera. Their shadows lie flat on the ground.
+		// They stand upright on the ground, as in the original game. So the camera sees them from above, and the closer it comes the more it leans back
+		// and the more it sees of them.
 		float const feet[3] = { f.x, f.y * std::cos(camera.angle), -camera.distance - f.y * std::sin(camera.angle) };
-		float const lean = 0.56f + 0.4f * camera.angle;
-		auto const upright = turn_right(0.5f * std::atan(feet[0] / feet[2])) * lean_forward(quarter_turn - lean - 0.5f * std::atan(feet[1] / feet[2]));
-		auto const standing = upright * turn_right(f.turn);
-		auto const lying = lean_forward(quarter_turn - camera.angle) * turn_right(f.turn);
+		auto const upright = lean_forward(quarter_turn - camera.angle);
+		// The files count to the left what the camera counts to the right. Without this everything would be seen as in a mirror, even the flags.
+		auto const standing = upright * turn_right(f.turn) * unit_files::scaling(-1.0f, 1.0f, 1.0f);
 
 		bases.assign(c.pieces.size(), unit_files::matrix{});
 		piece_nodes.assign(c.pieces.size(), nullptr);
@@ -718,7 +717,7 @@ struct figure_painter::implementation {
 
 				for(size_t j = 0; j < m.data.bones.size(); ++j) {
 					auto const& bone = m.data.bones[j];
-					auto const rows = (pass == 0 ? lying : standing) * bases[i] * (*piece_nodes[i])[bone.node] * bone.from_rest;
+					auto const rows = standing * bases[i] * (*piece_nodes[i])[bone.node] * bone.from_rest;
 					static_assert(sizeof(rows.m) == 12 * sizeof(float));
 					std::memcpy(&bone_rows[j * 12], rows.m, sizeof(rows.m));
 				}

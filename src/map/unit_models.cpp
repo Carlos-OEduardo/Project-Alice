@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <glm/geometric.hpp>
 
 #include "system_state.hpp"
 #include "culture.hpp"
@@ -19,6 +20,10 @@ namespace map {
 
 namespace {
 
+// Measured in the original game: how many pixels of the map there are in each unit of length of a model. A soldier is close to seven pixels tall.
+constexpr float map_pixels_per_unit = 0.75f;
+// The camera of the original game does not come closer than this, so the units do not get larger than they are there
+constexpr float closest_zoom = 52.0f;
 constexpr int32_t late_uniform_year = 1870;
 constexpr int32_t new_countries_per_frame = 2; // because the files of each of them have to be read
 
@@ -81,9 +86,11 @@ struct candidate {
 // what the mouse can find
 struct drawn_unit {
 	dcon::province_id place;
-	glm::vec2 feet{ 0.0f, 0.0f }; // on the screen
-	float size = 0.0f; // of one unit of length of the model on the screen
-	bool at_sea = false;
+	// on the screen: what is closer than the radius to the line between the feet and the head belongs to it
+	glm::vec2 feet{ 0.0f, 0.0f };
+	glm::vec2 head{ 0.0f, 0.0f };
+	float radius = 0.0f;
+	float distance = 0.0f; // from the camera, squared
 };
 
 // how the soldiers of a country are dressed
@@ -324,8 +331,18 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 	auto const first_sea = state.province_definitions.first_sea_province.index();
 	auto const map_width = float(state.map_state.map_data.size_x);
 	auto const interface_pixel = 2.0f * state.user_settings.ui_scale / screen_size.y;
-	// They grow with the map, as in the original game, where a soldier is close to nine pixels of the map tall
-	float const size = std::clamp(0.5f * zoom, 7.5f, 26.0f) / 540.0f;
+	float const size = map_pixels_per_unit * 2.0f * std::min(zoom, closest_zoom) / float(state.map_state.map_data.size_y);
+
+	// Where the camera sees something that is above a place of the ground
+	auto const see = [&](glm::vec2 ground, float height) {
+		auto const sine = std::sin(camera.angle);
+		auto const cosine = std::cos(camera.angle);
+		auto const depth = camera.distance + ground.y * sine - height * cosine;
+		return glm::vec2{ ground.x, ground.y * cosine + height * sine } * (camera.distance / depth);
+	};
+	auto const find_distance = [&](float x, float y) {
+		return x * x + y * y + 2.0f * camera.distance * std::sin(camera.angle) * y + camera.distance * camera.distance;
+	};
 
 	auto& rings = impl->rings;
 	rings.clear();
@@ -333,9 +350,8 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 		glm::vec2 place{ 0.0f, 0.0f };
 		if(!find_place(on_map, place) || std::any_of(rings.begin(), rings.end(), [&](ground_ring const& r) { return r.x == place.x && r.y == place.y; }))
 			return;
-		// around the feet, or around the counter when nobody stands there
-		float const radius = (at_sea ? 8.0f : 5.5f) * size;
-		rings.push_back(ground_ring{ place.x, place.y, with_figures ? radius : std::max(radius, 56.0f * interface_pixel) });
+		// around the feet, and far enough from the counter to be seen
+		rings.push_back(ground_ring{ place.x, place.y, std::max((at_sea ? 8.0f : 5.5f) * size, 56.0f * interface_pixel) });
 	};
 	for(auto const army : state.selected_armies) {
 		auto const place = state.world.army_get_location_from_army_location(army);
@@ -378,10 +394,12 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 		f.first_color = look.first_color;
 		f.second_color = look.second_color;
 
-		f.turn = at_sea ? 4.1f : 3.6f;
+		// As in the original game, a man looks at the player, and what is longer also shows its side
+		bool const is_man = impl->painter.room_ahead(unit.costume) < 4.0f;
+		f.turn = is_man ? 3.14159265f : 2.35619449f;
 		if(unit.side != battle_side::none) {
 			// face to face
-			float const distance = std::max(31.0f * interface_pixel, size * impl->painter.room_ahead(unit.costume));
+			float const distance = std::max(16.0f * interface_pixel, size * impl->painter.room_ahead(unit.costume));
 			f.action = figure_action::attack;
 			f.x += unit.side == battle_side::attacker ? -distance : distance;
 			f.turn = unit.side == battle_side::attacker ? -1.9f : 1.9f;
@@ -397,23 +415,24 @@ void unit_models::render(sys::state& state, glm::vec2 screen_size, float zoom, f
 				f.turn = std::atan2(on_ground.x - ahead.x, ahead.y - on_ground.y);
 		}
 
-		auto const depth = 1.0f + tilt.y * f.y;
-		impl->drawn.push_back(drawn_unit{ unit.place, glm::vec2{ f.x, tilt.x * f.y } / depth, size / depth, at_sea });
+		// a soldier, or a ship that can have any direction
+		glm::vec2 const feet{ f.x, f.y };
+		impl->drawn.push_back(drawn_unit{ unit.place, see(feet, 0.0f), see(feet, (at_sea ? 5.0f : 9.0f) * size),
+			(at_sea ? 6.0f : 2.0f) * size / (1.0f + tilt.y * f.y), find_distance(f.x, f.y) });
 	}
 
-	// the ones that are further south are in front
-	std::stable_sort(figures.begin(), figures.end(), [](figure const& a, figure const& b) { return a.y > b.y; });
+	// the ones that are closer to the camera are in front
+	std::stable_sort(figures.begin(), figures.end(), [&](figure const& a, figure const& b) { return find_distance(a.x, a.y) > find_distance(b.x, b.y); });
 	impl->painter.draw(files, camera, rings, figures, time, state.user_settings.gamma);
 }
 
 dcon::province_id unit_models::find_units(glm::vec2 place) const {
 	drawn_unit const* found = nullptr;
 	for(auto const& unit : impl->drawn) {
-		// close to what is seen of a soldier, or of a ship that can have any direction
-		auto const from_feet = (place - unit.feet) / unit.size;
-		bool const is_there = unit.at_sea ? std::abs(from_feet.x) < 6.0f && from_feet.y > -4.0f && from_feet.y < 9.0f
-																			: std::abs(from_feet.x) < 2.0f && from_feet.y > -0.5f && from_feet.y < 7.5f;
-		if(is_there && (!found || unit.feet.y < found->feet.y))
+		auto const body = unit.head - unit.feet;
+		auto const from_feet = place - unit.feet;
+		auto const along = std::clamp(glm::dot(from_feet, body) / std::max(glm::dot(body, body), 1.0e-9f), 0.0f, 1.0f);
+		if(glm::distance(from_feet, body * along) < unit.radius && (!found || unit.distance < found->distance))
 			found = &unit;
 	}
 	return found ? found->place : dcon::province_id{};
