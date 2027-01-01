@@ -244,7 +244,8 @@ float estimate_daily_income(sys::state& state, dcon::nation_id n);
 // - Education, social spending and domestic investment: at 100% each of them costs player_service_share of this income.
 // - Armed forces, provinces overseas and projects: the goods that they need. Only the goods that arrive are paid.
 // - Soldiers and officers: their pay.
-// If there is not enough money, the administration is paid first, then the armed forces, and the rest shares what is left.
+// If there is not enough money, the administration is paid first, then the goods for the armed forces, then the pay of the soldiers,
+// and the rest shares what is left. The pay is by far the larger part: before the goods it would leave the troops without supplies.
 
 inline constexpr float player_administration_share = 1.0f / 2.0f;
 inline constexpr float player_service_share = 1.0f / 3.0f;
@@ -252,10 +253,11 @@ inline constexpr float player_service_share = 1.0f / 3.0f;
 // the part of each group of expenses that can be paid, from 0 to 1
 struct budget_levels {
 	float administration = 1.0f;
-	float forces = 1.0f; // supplies of the army and the navy, pay of the soldiers and goods for the provinces overseas
+	float supplies = 1.0f; // goods for the army, the navy and the provinces overseas
+	float soldiers = 1.0f; // pay of the soldiers and officers
 	float others = 1.0f;
 };
-budget_levels share_money(float money, float administration, float forces, float others);
+budget_levels share_money(float money, float administration, float supplies, float soldiers, float others);
 
 // true when the sliders of the country already have the meaning that is described above
 bool uses_player_budget(sys::state const& state, dcon::nation_id n);

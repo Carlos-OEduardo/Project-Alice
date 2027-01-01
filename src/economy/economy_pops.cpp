@@ -408,7 +408,11 @@ void update_income_national_subsidy(sys::state& state){
 			investment_budget
 			/ (investors + 1.f);
 
-		auto const m_spending = owner_spending * ve::to_float(state.world.nation_get_military_spending(owners)) * ve::to_float(state.world.nation_get_military_spending(owners)) / 100.0f / 100.0f;
+		// a country that is played by a person may have money for only a part of the soldiers' pay, see pay_expenses_of_player
+		auto const military_mark = state.world.nation_get_maximum_military_costs(owners);
+		auto const soldiers_paid = ve::select(military_mark < 0.0f, military_mark + 2.0f, 1.0f);
+
+		auto const m_spending = owner_spending * soldiers_paid * ve::to_float(state.world.nation_get_military_spending(owners)) * ve::to_float(state.world.nation_get_military_spending(owners)) / 100.0f / 100.0f;
 
 		auto types = state.world.pop_get_poptype(ids);
 

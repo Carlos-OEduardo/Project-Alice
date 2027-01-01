@@ -1298,7 +1298,7 @@ spending_cost full_spending_cost(sys::state& state, dcon::nation_id n, float bas
 	return costs;
 }
 
-budget_levels share_money(float money, float administration, float forces, float others) {
+budget_levels share_money(float money, float administration, float supplies, float soldiers, float others) {
 	auto const pay = [&](float cost) {
 		if(cost <= money) {
 			money -= cost;
@@ -1310,13 +1310,14 @@ budget_levels share_money(float money, float administration, float forces, float
 	};
 	budget_levels result;
 	result.administration = pay(administration);
-	result.forces = pay(forces);
+	result.supplies = pay(supplies);
+	result.soldiers = pay(soldiers);
 	result.others = pay(others);
 	return result;
 }
 
 // The maximum military costs are saved with the game, but nothing reads them: a negative value marks the countries in which the
-// sliders have the meaning of the budget of a player.
+// sliders have the meaning of the budget of a player. It goes from -2 to -1, and says which part of the soldiers' pay they can afford.
 bool uses_player_budget(sys::state const& state, dcon::nation_id n) {
 	return state.world.nation_get_is_player_controlled(n) && state.world.nation_get_maximum_military_costs(n) < 0.0f;
 }
@@ -1566,13 +1567,12 @@ void pay_expenses_of_player(sys::state& state, dcon::nation_id n, float& reserve
 	auto const administration_at_full = income * player_administration_share;
 	auto const administration = full_spendings_administration(state, n, administration_at_full);
 
-	auto const goods_of_forces =
+	auto const supplies =
 		estimate_land_spending(state, n) * share(state.world.nation_get_land_spending(n))
 		+ estimate_naval_spending(state, n) * share(state.world.nation_get_naval_spending(n))
 		+ estimate_overseas_penalty_spending(state, n) * share(state.world.nation_get_overseas_spending(n));
 	auto const military_share = share(state.world.nation_get_military_spending(n));
-	auto const forces = goods_of_forces
-		+ estimate_pop_payouts_by_income_type(state, n, culture::income_type::military) * military_share * military_share;
+	auto const soldiers = estimate_pop_payouts_by_income_type(state, n, culture::income_type::military) * military_share * military_share;
 
 	auto const stockpile = estimate_stockpile_filling_spending(state, n);
 	float projects = 0.0f;
@@ -1600,8 +1600,8 @@ void pay_expenses_of_player(sys::state& state, dcon::nation_id n, float& reserve
 	auto const money_at_hand = std::max(0.0f, state.world.nation_get_stockpiles(n, economy::money));
 	auto const debt = state.world.nation_get_local_loan(n);
 	auto const credit = can_take_loans(state, n) ? std::max(0.0f, max_loan(state, n) - debt) : 0.0f;
-	auto const levels = share_money(money_at_hand + credit, administration, forces, others);
-	auto const spent = administration * levels.administration + forces * levels.forces + others * levels.others;
+	auto const levels = share_money(money_at_hand + credit, administration, supplies, soldiers, others);
+	auto const spent = administration * levels.administration + supplies * levels.supplies + soldiers * levels.soldiers + others * levels.others;
 	assert(std::isfinite(spent) && spent >= 0.0f);
 
 	if(spent > money_at_hand) {
@@ -1615,16 +1615,17 @@ void pay_expenses_of_player(sys::state& state, dcon::nation_id n, float& reserve
 		state.world.nation_set_stockpiles(n, economy::money, money_at_hand - spent - repaid);
 	}
 
-	state.world.nation_set_spending_level(n, levels.forces);
+	state.world.nation_set_spending_level(n, levels.supplies);
+	state.world.nation_set_maximum_military_costs(n, levels.soldiers - 2.0f);
 	state.world.nation_set_effective_construction_spending(n, levels.others);
 	// the schools, the social spending and the investment are shares of this amount
 	state.world.nation_set_last_base_budget(n, service * levels.others);
 
 	scale_construction_demand(state, n, levels.others);
-	update_national_consumption(state, n, levels.forces, levels.others, 1.0f);
+	update_national_consumption(state, n, levels.supplies, levels.others, 1.0f);
 	update_consumption_administration(state, n, administration_at_full * levels.administration);
 
-	reserved_for_goods = goods_of_forces * levels.forces + stockpile * levels.others;
+	reserved_for_goods = supplies * levels.supplies + stockpile * levels.others;
 	reserved_for_projects = projects * levels.others;
 }
 
