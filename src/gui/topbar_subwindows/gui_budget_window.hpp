@@ -140,9 +140,9 @@ inline std::string_view budget_line_description(budget_line line) {
 	case budget_line::rich_tax:
 		return "Takes a part of the money of the rich strata every day. The more you take, the less these POPs can buy and invest.";
 	case budget_line::tariffs_import:
-		return "A tax on the goods that come from other countries. High tariffs protect your producers, but fewer goods arrive and your POPs and factories pay more for them.";
+		return "A tax on the goods that come from other countries. At 100% it is up to a quarter of their price. High tariffs protect your producers, but fewer goods arrive and your POPs and factories pay more for them.";
 	case budget_line::tariffs_export:
-		return "A tax on the goods that are sold to other countries. High tariffs keep more goods at home, but your producers sell less abroad.";
+		return "A tax on the goods that are sold to other countries. At 100% it is up to a quarter of their price. High tariffs keep more goods at home, but your producers sell less abroad.";
 	case budget_line::army:
 		return "Buys the supplies of your regiments. They need them to recover their organisation and to replace their losses. To get more soldiers, raise the Military Spending.";
 	case budget_line::navy:
@@ -367,13 +367,8 @@ struct budget_projection {
 			collected_share[i] = tax_base[i] > 0.0f ? full[i] / tax_base[i] : 0.0f;
 		controlled_population = population > 0.0f ? controlled / population : 0.0f;
 
-		// the estimates of the tariffs already include the present rates
-		auto const import_rate = float(state.world.nation_get_tariffs_import(n));
-		auto const export_rate = float(state.world.nation_get_tariffs_export(n));
-		if(import_rate > 0.0f)
-			amount(budget_line::tariffs_import) = economy::estimate_tariff_import_income(state, n) * 100.0f / import_rate;
-		if(export_rate > 0.0f)
-			amount(budget_line::tariffs_export) = economy::estimate_tariff_export_income(state, n) * 100.0f / export_rate;
+		amount(budget_line::tariffs_import) = economy::full_duty_income(state, n, true);
+		amount(budget_line::tariffs_export) = economy::full_duty_income(state, n, false);
 		amount(budget_line::gold) = economy::estimate_gold_income(state, n);
 		amount(budget_line::diplomatic_balance) = economy::estimate_diplomatic_balance(state, n);
 
