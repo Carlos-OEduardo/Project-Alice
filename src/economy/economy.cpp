@@ -1350,6 +1350,8 @@ void adopt_player_budget(sys::state& state, dcon::nation_id n) {
 	// as in the original game, the maintenance of the provinces overseas is always paid
 	state.world.nation_set_overseas_spending(n, int8_t(100));
 
+	// nothing is missing yet: without this the top bar would warn about the last day of the computer
+	state.world.nation_set_spending_level(n, 1.0f);
 	state.world.nation_set_maximum_military_costs(n, -1.0f);
 	state.world.nation_set_effective_construction_spending(n, 1.0f);
 	bound_budget_settings(state, n);
