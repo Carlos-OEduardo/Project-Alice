@@ -5890,6 +5890,35 @@ bool can_notify_start_game(sys::state& state, dcon::nation_id source) {
 	}
 }
 
+// The scenario is saved after the computer has led every country for a while. In a new game the country of a player starts as in the
+// original game: sliders in the middle, no influence priorities, no national focuses, and money and diplomatic points by its status.
+void start_first_day_of_player(sys::state& state, dcon::nation_id n) {
+	float base_treasury = 500.0f;
+	float first_diplomatic_points = 1.0f;
+	if(state.world.nation_get_is_civilized(n)) {
+		if(nations::is_great_power(state, n)) {
+			base_treasury = 10000.0f;
+			first_diplomatic_points = 5.0f;
+		} else if(state.world.nation_get_rank(n) <= uint16_t(state.defines.colonial_rank)) {
+			base_treasury = 5000.0f;
+			first_diplomatic_points = 3.0f;
+		} else {
+			base_treasury = 2000.0f;
+			first_diplomatic_points = 2.0f;
+		}
+	}
+	economy::set_first_day_budget(state, n, base_treasury);
+	state.world.nation_set_diplomatic_points(n, first_diplomatic_points);
+
+	for(auto rel : state.world.nation_get_gp_relationship_as_great_power(n)) {
+		rel.set_status(uint8_t(rel.get_status() & ~nations::influence::priority_mask));
+	}
+	for(auto owned : state.world.nation_get_state_ownership(n)) {
+		owned.get_state().set_owner_focus(dcon::national_focus_id{});
+	}
+	state.world.nation_set_state_from_flashpoint_focus(n, dcon::state_instance_id{});
+}
+
 void execute_notify_start_game(sys::state& state, dcon::nation_id source) {
 	assert(state.world.nation_get_is_player_controlled(state.local_player_nation));
 	state.selected_armies.clear();
@@ -5900,12 +5929,17 @@ void execute_notify_start_game(sys::state& state, dcon::nation_id source) {
 	state.network_state.current_save_buffer.reset();
 	state.network_state.current_save_length = 0;
 	state.network_state.last_save_checksum = sys::checksum_key{ };
+	// every game that somebody has played keeps records of this player, and they are saved with it
+	bool const is_new_game = state.player_data_cache.empty();
 	/* Clear AI data */
 	for(const auto n : state.world.in_nation) {
 		if(state.world.nation_get_is_player_controlled(n)) {
 			ai::remove_ai_data(state, n);
 			// the sliders of the budget mean something else for a player than for the computer
-			economy::adopt_player_budget(state, n);
+			if(is_new_game)
+				start_first_day_of_player(state, n);
+			else
+				economy::adopt_player_budget(state, n);
 			// give back units if puppet becomes player controlled
 			if(bool(state.world.nation_get_overlord_as_subject(n)) && state.world.nation_get_overlord_commanding_units(n)) {
 				military::give_back_units(state, n);
