@@ -949,33 +949,12 @@ public:
 	}
 };
 
-class budget_administrative_efficiency_text : public simple_text_element_base {
+// the part of the population that the government controls, beside the slider that it follows
+class budget_administrative_efficiency_text : public budget_explained<simple_text_element_base> {
 public:
 	void on_update(sys::state& state) noexcept override {
-		set_text(state, text::format_percentage(state.world.nation_get_administrative_efficiency(state.local_player_nation)));
-	}
-	tooltip_behavior has_tooltip(sys::state& state) noexcept override {
-		return tooltip_behavior::variable_tooltip;
-	}
-	void update_tooltip(sys::state& state, int32_t x, int32_t y, text::columnar_layout& contents) noexcept override {
-		auto const n = state.local_player_nation;
-
-		text::add_line(state, contents, "admin_explain_1", text::variable_type::val,
-			text::fp_percentage{ 1.0f + state.world.nation_get_modifier_values(n, sys::national_mod_offsets::administrative_efficiency_modifier) });
-		active_modifiers_description(state, contents, n, 15, sys::national_mod_offsets::administrative_efficiency_modifier, false);
-
-		auto const non_colonial = state.world.nation_get_non_colonial_population(n);
-		auto const bureaucrats = non_colonial > 0.0f ? state.world.nation_get_non_colonial_bureaucrats(n) / non_colonial : 0.0f;
-		text::add_line(state, contents, "admin_explain_2", text::variable_type::val, text::fp_percentage{ bureaucrats });
-
-		float issue_sum = 0.0f;
-		for(auto i : state.culture_definitions.social_issues)
-			issue_sum += state.world.issue_option_get_administrative_multiplier(state.world.nation_get_issues(n, i));
-		auto const from_issues = issue_sum * state.defines.bureaucracy_percentage_increment;
-		text::add_line(state, contents, "admin_explain_3",
-			text::variable_type::val, text::fp_percentage{ from_issues + state.defines.max_bureaucracy_percentage },
-			text::variable_type::x, text::fp_percentage{ state.defines.max_bureaucracy_percentage },
-			text::variable_type::y, text::fp_percentage{ from_issues });
+		if(projection)
+			set_text(state, text::format_percentage(projection->controlled_population, 1));
 	}
 };
 
@@ -1546,7 +1525,10 @@ public:
 		} else if(name == "balance") {
 			return make_amount(state, id, budget_amount_style::balance, budget_all_lines);
 		} else if(name == "admin_efficiency") {
-			return make_element_by_type<budget_administrative_efficiency_text>(state, id);
+			auto ptr = make_element_by_type<budget_administrative_efficiency_text>(state, id);
+			ptr->projection = &projection;
+			ptr->line = budget_line::administration;
+			return ptr;
 		} else if(name == "total_funds_val") {
 			return make_element_by_type<nation_budget_funds_text>(state, id);
 		} else if(name == "national_bank_val") {
