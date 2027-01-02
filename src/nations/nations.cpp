@@ -15,6 +15,7 @@
 #include "province_templates.hpp"
 #include "rebels.hpp"
 #include "set"
+#include "economy.hpp"
 #include "economy_government.hpp"
 #include "economy_production.hpp"
 #include "economy_stats.hpp"
@@ -954,6 +955,23 @@ void update_administrative_efficiency(sys::state& state) {
 		state.world.province_set_control_scale(B, state.world.province_get_control_scale(B) - land_shift_of_control);
 	});
 
+	// In a country that is played by a person, the officials hold at least the part of each province that their slider stands for. Without
+	// this, most countries would lose almost all the control of the first day within a year, and the taxes with it, even if the player
+	// changes nothing.
+	auto least_control = state.world.province_make_vectorizable_float_buffer();
+	state.world.execute_serial_over_province([&](auto ids) {
+		least_control.set(ids, 0.0f);
+	});
+	for(auto n : state.world.in_nation) {
+		if(!economy::uses_player_budget(state, n))
+			continue;
+		auto const paid_part = economy::full_spendings_administration(state, n, 1.0f);
+		for(auto owned : state.world.nation_get_province_ownership(n)) {
+			if(state.world.province_get_nation_from_province_control(owned.get_province()) == n)
+				least_control.set(owned.get_province().id, paid_part);
+		}
+	}
+
 	// add friction to control expansion:
 	state.world.execute_serial_over_province([&](auto pids) {
 		auto population = state.world.province_get_demographics(pids, demographics::total);
@@ -965,7 +983,7 @@ void update_administrative_efficiency(sys::state& state) {
 		state.world.province_set_control_ratio(
 			pids,
 			0.99f * state.world.province_get_control_ratio(pids)
-			+ 0.01f * ve::select(population == 0.f, 0.f, consumed_control / population)
+			+ 0.01f * ve::select(population == 0.f, 0.f, ve::max(consumed_control / population, least_control.get(pids)))
 		);
 		auto supply = ve::max(
 			0.f,
