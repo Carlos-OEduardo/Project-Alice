@@ -5929,14 +5929,17 @@ void execute_notify_start_game(sys::state& state, dcon::nation_id source) {
 	state.network_state.current_save_buffer.reset();
 	state.network_state.current_save_length = 0;
 	state.network_state.last_save_checksum = sys::checksum_key{ };
-	// every game that somebody has played keeps records of this player, and they are saved with it
-	bool const is_new_game = state.player_data_cache.empty();
+	// Every player has a record that is written at the end of each day and saved with the game: while all of them are empty, a new game
+	// is on its first day
+	bool const is_first_day = std::all_of(state.player_data_cache.begin(), state.player_data_cache.end(), [](sys::player_data const& record) {
+		return std::all_of(record.population_record.begin(), record.population_record.end(), [](float people) { return people <= 0.0f; });
+	});
 	/* Clear AI data */
 	for(const auto n : state.world.in_nation) {
 		if(state.world.nation_get_is_player_controlled(n)) {
 			ai::remove_ai_data(state, n);
 			// the sliders of the budget mean something else for a player than for the computer
-			if(is_new_game)
+			if(is_first_day && !economy::uses_player_budget(state, n)) // a player who comes back from the lobby keeps the changes of this day
 				start_first_day_of_player(state, n);
 			else
 				economy::adopt_player_budget(state, n);
