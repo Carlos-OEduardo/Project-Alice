@@ -185,6 +185,8 @@ float nation_total_imports(sys::state& state, dcon::nation_id n);
 float estimate_gold_income(sys::state& state, dcon::nation_id n);
 float estimate_tariff_import_income(sys::state& state, dcon::nation_id n);
 float estimate_tariff_export_income(sys::state& state, dcon::nation_id n);
+// the duties of one day on the present trade if the slider were at 100%
+float full_duty_income(sys::state& state, dcon::nation_id n, bool imports);
 float estimate_social_spending(sys::state& state, dcon::nation_id n);
 float estimate_education_spending(sys::state& state, dcon::nation_id n);
 float estimate_pop_payouts_by_income_type(sys::state& state, dcon::nation_id n, culture::income_type in);
@@ -244,11 +246,14 @@ float estimate_daily_income(sys::state& state, dcon::nation_id n);
 // - Education, social spending and domestic investment: at 100% each of them costs player_service_share of this income.
 // - Armed forces, provinces overseas and projects: the goods that they need. Only the goods that arrive are paid.
 // - Soldiers and officers: their pay.
+// - Duties: at 100% the merchants pay player_duty_share of the price of their goods. They need months to give up a trade that does
+//   not pay anymore, so a duty as high as the price would fill the treasury with several times the duties of the original game.
 // If there is not enough money, the administration is paid first, then the goods for the armed forces, then the pay of the soldiers,
 // and the rest shares what is left. The pay is by far the larger part: before the goods it would leave the troops without supplies.
 
 inline constexpr float player_administration_share = 1.0f / 2.0f;
 inline constexpr float player_service_share = 1.0f / 3.0f;
+inline constexpr float player_duty_share = 1.0f / 4.0f;
 
 // the part of each group of expenses that can be paid, from 0 to 1
 struct budget_levels {
@@ -263,6 +268,9 @@ budget_levels share_money(float money, float administration, float supplies, flo
 bool uses_player_budget(sys::state const& state, dcon::nation_id n);
 // gives this meaning to the sliders of a country that was led by the computer, without changing its expenses more than needed
 void adopt_player_budget(sys::state& state, dcon::nation_id n);
+// gives the country of a player the sliders with which the original game starts, instead of the choices of the computer. The treasury
+// gets base_treasury and the taxes of ten days at full rates
+void set_first_day_budget(sys::state& state, dcon::nation_id n, float base_treasury);
 // taxes, tariffs, gold and payments between countries
 float daily_income_of_player(sys::state& state, dcon::nation_id n);
 // cost of the administration with the slider at 100%

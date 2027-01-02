@@ -1345,6 +1345,8 @@ void adopt_player_budget(sys::state& state, dcon::nation_id n) {
 	state.world.nation_set_education_spending(n, translated(int32_t(state.world.nation_get_education_spending(n)), player_service_share));
 	state.world.nation_set_social_spending(n, translated(int32_t(state.world.nation_get_social_spending(n)), player_service_share));
 	state.world.nation_set_domestic_investment_spending(n, translated(int32_t(state.world.nation_get_domestic_investment_spending(n)), player_service_share));
+	state.world.nation_set_tariffs_import(n, translated(int32_t(state.world.nation_get_tariffs_import(n)), player_duty_share));
+	state.world.nation_set_tariffs_export(n, translated(int32_t(state.world.nation_get_tariffs_export(n)), player_duty_share));
 	// as in the original game, the maintenance of the provinces overseas is always paid
 	state.world.nation_set_overseas_spending(n, int8_t(100));
 
@@ -1357,6 +1359,38 @@ void adopt_player_budget(sys::state& state, dcon::nation_id n) {
 	auto const capital_market = state.world.state_instance_get_market_from_local_market(capital_state);
 	if(capital_market && tariffs_of_last_day(state, n) <= 0.0f)
 		state.world.market_set_tariff_collected(capital_market, estimate_tariff_import_income(state, n) + estimate_tariff_export_income(state, n));
+}
+
+void set_first_day_budget(sys::state& state, dcon::nation_id n, float base_treasury) {
+	adopt_player_budget(state, n);
+
+	state.world.nation_set_poor_tax(n, int8_t(50));
+	state.world.nation_set_middle_tax(n, int8_t(50));
+	state.world.nation_set_rich_tax(n, int8_t(50));
+	state.world.nation_set_tariffs_import(n, int8_t(0));
+	state.world.nation_set_tariffs_export(n, int8_t(0));
+	state.world.nation_set_education_spending(n, int8_t(50));
+	state.world.nation_set_administrative_spending(n, int8_t(50));
+	state.world.nation_set_social_spending(n, int8_t(50));
+	state.world.nation_set_military_spending(n, int8_t(50));
+	state.world.nation_set_land_spending(n, int8_t(100));
+	state.world.nation_set_naval_spending(n, int8_t(100));
+	state.world.nation_set_construction_spending(n, int8_t(100));
+	state.world.nation_set_domestic_investment_spending(n, int8_t(0)); // the original game does not have it
+	bound_budget_settings(state, n); // the party in power may not allow all of them
+
+	float treasury = base_treasury;
+	for(auto owned : state.world.nation_get_province_ownership(n)) {
+		auto const tax = explain_tax_income_local(state, n, owned.get_province());
+		treasury += 10.0f * tax.local_multiplier * (tax.poor_potential + tax.mid_potential + tax.rich_potential);
+	}
+	state.world.nation_set_stockpiles(n, economy::money, treasury);
+
+	// the duties of yesterday are from the rates of the computer
+	state.world.nation_for_each_state_ownership(n, [&](auto soid) {
+		auto const local_state = state.world.state_ownership_get_state(soid);
+		state.world.market_set_tariff_collected(state.world.state_instance_get_market_from_local_market(local_state), 0.0f);
+	});
 }
 
 float daily_income_of_player(sys::state& state, dcon::nation_id n) {

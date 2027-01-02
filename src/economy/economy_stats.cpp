@@ -1,4 +1,5 @@
 #include "demographics.hpp"
+#include "economy.hpp"
 #include "economy_stats.hpp"
 #include "economy_trade_routes.hpp"
 
@@ -1325,14 +1326,30 @@ bool has_factory(sys::state& state, dcon::state_instance_id s, dcon::factory_typ
 	return false;
 }
 
+// while this is set, the duties of this country are calculated as if its sliders were at 100%. Only full_duty_income does this.
+thread_local dcon::nation_id nation_with_full_duties;
+
+// the part of the price that the merchants pay
+float duty_rate(sys::state& state, dcon::nation_id n, int32_t setting) {
+	bool const at_full = bool(nation_with_full_duties) && n == nation_with_full_duties;
+	return (at_full ? 1.0f : float(setting) / 100.0f) * (uses_player_budget(state, n) ? player_duty_share : 1.0f);
+}
+
+float full_duty_income(sys::state& state, dcon::nation_id n, bool imports) {
+	nation_with_full_duties = n;
+	float const result = imports ? estimate_tariff_import_income(state, n) : estimate_tariff_export_income(state, n);
+	nation_with_full_duties = dcon::nation_id{};
+	return result;
+}
+
 float effective_tariff_import_rate(sys::state& state, dcon::nation_id n, dcon::market_id m) {
 	auto tariff_efficiency = std::max(0.0f, nations::tariff_efficiency(state, n, m));
-	auto r = tariff_efficiency * float(state.world.nation_get_tariffs_import(n)) / 100.0f;
+	auto r = tariff_efficiency * duty_rate(state, n, int32_t(state.world.nation_get_tariffs_import(n)));
 	return std::max(r, 0.0f);
 }
 float effective_tariff_export_rate(sys::state& state, dcon::nation_id n, dcon::market_id m) {
 	auto tariff_efficiency = std::max(0.0f, nations::tariff_efficiency(state, n, m));
-	auto r = tariff_efficiency * float(state.world.nation_get_tariffs_export(n)) / 100.0f;
+	auto r = tariff_efficiency * duty_rate(state, n, int32_t(state.world.nation_get_tariffs_export(n)));
 	return std::max(r, 0.0f);
 }
 
