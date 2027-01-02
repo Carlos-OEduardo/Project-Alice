@@ -481,7 +481,9 @@ inline void describe_budget_line(sys::state& state, text::columnar_layout& conte
 		add_budget_text(state, contents, "At the moment " + whole_percentage(projection.collected_share[size_t(line)])
 			+ " of this tax reaches the treasury. It depends on your tax efficiency and on the control of your administration over the provinces.");
 	} else if(line == budget_line::administration) {
-		add_budget_text(state, contents, "They control " + whole_percentage(projection.controlled_population) + " of your population.");
+		auto const setting = projection.settings[size_t(line)]; // see nations::update_administrative_efficiency
+		add_budget_text(state, contents, "They control " + whole_percentage(projection.controlled_population) + " of your population. "
+			+ (setting > 0 ? "This setting slowly brings it to " + std::to_string(setting) + (setting < 100 ? "% or more." : "%.") : std::string("Without pay they slowly lose it.")));
 	} else if(line == budget_line::domestic_investment) {
 		add_budget_text(state, contents, "They have saved " + text::format_money(state.world.nation_get_private_investment(n)) + " to build with.");
 	} else if(line == budget_line::military) {
