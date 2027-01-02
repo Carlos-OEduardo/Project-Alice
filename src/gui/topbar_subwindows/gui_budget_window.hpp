@@ -396,10 +396,6 @@ struct budget_projection {
 		for(size_t i = 0; i < budget_slider_count; ++i)
 			settings[i] = int32_t(budget_setting(present, budget_line(i)));
 
-		// the game calculates the cost of the services with the income of the last day
-		income_correction = 0.0f;
-		recalculate();
-		income_correction = economy::daily_income_of_player(state, n) - sum(wanted, budget_all_lines & ~budget_expense_lines);
 		recalculate();
 	}
 
@@ -418,7 +414,6 @@ struct budget_projection {
 
 private:
 	uint32_t services = 0; // the services that cost something in this country
-	float income_correction = 0.0f;
 
 	// the part of the full amount that the slider of a line asks for
 	float slider_share(budget_line line) const {
@@ -437,7 +432,9 @@ private:
 	void recalculate() {
 		constexpr auto income_lines = budget_all_lines & ~budget_expense_lines;
 		apply_sliders(income_lines);
-		auto const income = std::max(0.0f, sum(wanted, income_lines) + income_correction);
+		// the game takes the tariffs of the last day. After a change of their sliders the cost of the services follows one day later: count
+		// with it now, or the balance would be much too high until then
+		auto const income = std::max(0.0f, sum(wanted, income_lines));
 		for(size_t i = 0; i < budget_line_count; ++i) {
 			if(budget_line_is_in(budget_line(i), budget_service_lines))
 				full[i] = !budget_line_is_in(budget_line(i), services) ? 0.0f
@@ -482,8 +479,11 @@ inline void describe_budget_line(sys::state& state, text::columnar_layout& conte
 			+ " of this tax reaches the treasury. It depends on your tax efficiency and on the control of your administration over the provinces.");
 	} else if(line == budget_line::administration) {
 		auto const setting = projection.settings[size_t(line)]; // see nations::update_administrative_efficiency
-		add_budget_text(state, contents, "They control " + whole_percentage(projection.controlled_population) + " of your population. "
-			+ (setting > 0 ? "This setting slowly brings it to " + std::to_string(setting) + (setting < 100 ? "% or more." : "%.") : std::string("Without pay they slowly lose it.")));
+		auto const controlled = int32_t(projection.controlled_population * 100.0f + 0.5f);
+		auto const goal = std::to_string(setting) + "%";
+		add_budget_text(state, contents, "They control " + std::to_string(controlled) + "% of your population. "
+			+ (controlled < setting ? "This setting slowly brings it to " + goal + (setting < 100 ? " or more." : ".")
+				: controlled == setting ? std::string("This setting keeps it there.") : "With this setting it can slowly fall to " + goal + "."));
 	} else if(line == budget_line::domestic_investment) {
 		add_budget_text(state, contents, "They have saved " + text::format_money(state.world.nation_get_private_investment(n)) + " to build with.");
 	} else if(line == budget_line::military) {
