@@ -1330,9 +1330,14 @@ bool has_factory(sys::state& state, dcon::state_instance_id s, dcon::factory_typ
 thread_local dcon::nation_id nation_with_full_duties;
 
 // the part of the price that the merchants pay
-float duty_rate(sys::state& state, dcon::nation_id n, int32_t setting) {
-	bool const at_full = bool(nation_with_full_duties) && n == nation_with_full_duties;
-	return (at_full ? 1.0f : float(setting) / 100.0f) * (uses_player_budget(state, n) ? player_duty_share : 1.0f);
+float duty_rate(sys::state& state, dcon::nation_id n, dcon::market_id m, int32_t setting) {
+	float const share = uses_player_budget(state, n) ? player_duty_share : 1.0f;
+	float const efficiency = std::max(0.0f, nations::tariff_efficiency(state, n, m));
+	if(!nation_with_full_duties || n != nation_with_full_duties)
+		return share * efficiency * float(setting) / 100.0f;
+	// a new game starts before the government controls more than its capital, and the rest follows within days: do not show zero until then
+	auto const capital = state.world.state_instance_get_capital(state.world.market_get_zone_from_local_market(m));
+	return share * (state.world.province_get_control_scale(capital) > 0.0f ? efficiency : 1.0f);
 }
 
 float full_duty_income(sys::state& state, dcon::nation_id n, bool imports) {
@@ -1343,14 +1348,10 @@ float full_duty_income(sys::state& state, dcon::nation_id n, bool imports) {
 }
 
 float effective_tariff_import_rate(sys::state& state, dcon::nation_id n, dcon::market_id m) {
-	auto tariff_efficiency = std::max(0.0f, nations::tariff_efficiency(state, n, m));
-	auto r = tariff_efficiency * duty_rate(state, n, int32_t(state.world.nation_get_tariffs_import(n)));
-	return std::max(r, 0.0f);
+	return duty_rate(state, n, m, int32_t(state.world.nation_get_tariffs_import(n)));
 }
 float effective_tariff_export_rate(sys::state& state, dcon::nation_id n, dcon::market_id m) {
-	auto tariff_efficiency = std::max(0.0f, nations::tariff_efficiency(state, n, m));
-	auto r = tariff_efficiency * duty_rate(state, n, int32_t(state.world.nation_get_tariffs_export(n)));
-	return std::max(r, 0.0f);
+	return duty_rate(state, n, m, int32_t(state.world.nation_get_tariffs_export(n)));
 }
 
 
